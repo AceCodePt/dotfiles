@@ -18,7 +18,8 @@
   "session": {
     "sidebar": "auto",
     "scrollbar": false,
-    "thinking": "show"
+    "thinking": "show",
+    "verbosity": "high"
   },
   "animations": true,
   "tabs": {

@@ -187,6 +187,22 @@ const shared: Shared = ((globalThis as any)[
   lastSpoken: { text: "", at: 0 },
 } satisfies Shared);
 
+// Serializes every mutation of the speech pipe across plugin instances, so a
+// turn-end cannot close stdin between a flush and the write it belongs to.
+type Lock = { chain: Promise<unknown> };
+const lock: Lock = ((globalThis as any)[Symbol.for("piper-tts.lock")] ??= {
+  chain: Promise.resolve(),
+});
+
+function withLock<T>(fn: () => Promise<T> | T): Promise<T> {
+  const result = lock.chain.then(fn, fn);
+  lock.chain = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 const INSTANCE = `${process.pid}:${Math.random().toString(36).slice(2)}`;
 
 function claimEvent(id: string): boolean {
@@ -208,8 +224,30 @@ type Store = {
 };
 let store: Store | null = null;
 
-async function openSpeech(sessionID: string): Promise<Speech | null> {
-  await stopSpeaking();
+// The functions below assume the lock is already held.
+async function stopCore(): Promise<void> {
+  let op = shared.active as { pgid?: number } | null;
+  shared.active = null;
+
+  if (!op && IS_PRIMARY && store) {
+    op = (await store.get("tts/active").catch(() => undefined)) as {
+      pgid?: number;
+    } | null;
+  }
+
+  if (op?.pgid) {
+    try {
+      process.kill(-op.pgid, "SIGTERM");
+    } catch {}
+  }
+
+  if (IS_PRIMARY && store) {
+    await store.remove("tts/active").catch(() => {});
+  }
+}
+
+async function openCore(sessionID: string): Promise<Speech | null> {
+  await stopCore();
 
   const child = spawn("bash", ["-lc", SPEAK_PIPELINE], {
     detached: true,
@@ -246,21 +284,59 @@ async function openSpeech(sessionID: string): Promise<Speech | null> {
   return speech;
 }
 
-async function writeSpeech(sessionID: string, text: string): Promise<void> {
+async function writeCore(sessionID: string, text: string): Promise<void> {
   if (!text) return;
+
   let speech = shared.active;
+  if (speech?.stdin?.writableEnded || speech?.stdin?.destroyed) {
+    speech = null;
+  }
   if (!speech || speech.sessionID !== sessionID) {
-    speech = await openSpeech(sessionID);
+    speech = await openCore(sessionID);
   }
   if (!speech) return;
+
+  shared.streamed.add(sessionID);
   speech.stdin?.write(text.endsWith("\n") ? text : `${text}\n`);
 }
 
-async function endSpeech(sessionID: string): Promise<void> {
+async function endCore(sessionID: string): Promise<void> {
   const speech = shared.active;
   if (speech && speech.sessionID === sessionID) {
     speech.stdin?.end();
   }
+}
+
+async function writeRoute(sessionID: string, text: string): Promise<void> {
+  if (!text) return;
+  shared.streamed.add(sessionID);
+  if (IS_PRIMARY) return writeCore(sessionID, text);
+  return callPrimary("chunk", { sessionID, text });
+}
+
+async function flushMessage(
+  sessionID: string,
+  messageID: string,
+): Promise<void> {
+  await withLock(async () => {
+    const stream = shared.streams.get(messageID);
+    const text = stream?.flush() ?? "";
+    shared.streams.delete(messageID);
+    shared.owners.delete(messageID);
+    if (text) await writeRoute(sessionID, text).catch(() => {});
+  });
+}
+
+async function flushSession(sessionID: string): Promise<void> {
+  await withLock(async () => {
+    const ids = shared.messages.get(sessionID);
+    if (!ids) return;
+    for (const messageID of ids) {
+      const stream = shared.streams.get(messageID);
+      const text = stream?.flush() ?? "";
+      if (text) await writeRoute(sessionID, text).catch(() => {});
+    }
+  });
 }
 
 /**
@@ -271,16 +347,18 @@ export async function speakText(text: string): Promise<void> {
   const cleaned = cleanForSpeech(text);
   if (!cleaned) return;
 
-  const now = Date.now();
-  if (cleaned === shared.lastSpoken.text && now - shared.lastSpoken.at < 1500)
-    return;
-  shared.lastSpoken.text = cleaned;
-  shared.lastSpoken.at = now;
+  await withLock(async () => {
+    const now = Date.now();
+    if (cleaned === shared.lastSpoken.text && now - shared.lastSpoken.at < 1500)
+      return;
+    shared.lastSpoken.text = cleaned;
+    shared.lastSpoken.at = now;
 
-  const speech = await openSpeech("one-shot");
-  if (!speech) return;
-  speech.stdin?.write(`${cleaned}\n`);
-  speech.stdin?.end();
+    const speech = await openCore("one-shot");
+    if (!speech) return;
+    speech.stdin?.write(`${cleaned}\n`);
+    speech.stdin?.end();
+  });
 }
 
 /**
@@ -289,24 +367,7 @@ export async function speakText(text: string): Promise<void> {
  * module-level handle is gone.
  */
 export async function stopSpeaking(): Promise<void> {
-  let op = shared.active as { pgid?: number; started?: number } | null;
-  shared.active = null;
-
-  if (!op && IS_PRIMARY && store) {
-    op = (await store.get("tts/active").catch(() => undefined)) as {
-      pgid?: number;
-    } | null;
-  }
-
-  if (op?.pgid) {
-    try {
-      process.kill(-op.pgid, "SIGTERM");
-    } catch {}
-  }
-
-  if (IS_PRIMARY && store) {
-    await store.remove("tts/active").catch(() => {});
-  }
+  await withLock(stopCore);
 }
 
 // ============================================================================
@@ -394,7 +455,7 @@ function callPrimary(method: string, input: unknown): Promise<void> {
 
 async function requestSpeak(text: string): Promise<void> {
   if (IS_PRIMARY) return speakText(text);
-  return callPrimary("speak", { text });
+  await withLock(() => callPrimary("speak", { text }));
 }
 
 async function streamSpeech(
@@ -402,19 +463,21 @@ async function streamSpeech(
   text: string,
 ): Promise<void> {
   if (!text) return;
-  shared.streamed.add(sessionID);
-  if (IS_PRIMARY) return writeSpeech(sessionID, text);
-  return callPrimary("chunk", { sessionID, text });
+  await withLock(() => writeRoute(sessionID, text));
 }
 
 async function finishSpeech(sessionID: string): Promise<void> {
-  if (IS_PRIMARY) return endSpeech(sessionID);
-  return callPrimary("end", { sessionID });
+  await withLock(async () => {
+    if (IS_PRIMARY) return endCore(sessionID);
+    return callPrimary("end", { sessionID });
+  });
 }
 
 async function requestStop(): Promise<void> {
-  if (IS_PRIMARY) return stopSpeaking();
-  return callPrimary("stop", {});
+  await withLock(async () => {
+    if (IS_PRIMARY) return stopCore();
+    return callPrimary("stop", {});
+  });
 }
 
 function getRuntimeDir(): string {
@@ -590,17 +653,6 @@ export default Plugin.define({
       shared.messages.delete(sessionID);
     }
 
-    async function flushSession(sessionID: string): Promise<void> {
-      const ids = shared.messages.get(sessionID);
-      if (!ids) return;
-      for (const messageID of ids) {
-        const stream = shared.streams.get(messageID);
-        if (!stream) continue;
-        const text = stream.flush();
-        if (text) await streamSpeech(sessionID, text).catch(() => {});
-      }
-    }
-
     await context.rpc.register(PiperRpc, {
       speak: async (input) => {
         const text = (input as { text?: unknown } | undefined)?.text;
@@ -685,14 +737,10 @@ export default Plugin.define({
           }
 
           if (event.type === "session.text.ended") {
-            const { sessionID, assistantMessageID } = event.data;
-            const stream = shared.streams.get(assistantMessageID);
-            if (stream) {
-              const text = stream.flush();
-              if (text) await streamSpeech(sessionID, text).catch(() => {});
-            }
-            shared.streams.delete(assistantMessageID);
-            shared.owners.delete(assistantMessageID);
+            await flushMessage(
+              event.data.sessionID,
+              event.data.assistantMessageID,
+            ).catch(() => {});
             continue;
           }
 

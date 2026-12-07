@@ -12,7 +12,7 @@ const TTS_CONFIG = {
   modelPath:
     "/usr/share/piper-voices/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
   sampleRate: "22050",
-  lengthScale: "0.5",
+  lengthScale: "1",
   sentenceSilence: "0.1",
 } as const;
 // ============================================================================
@@ -59,8 +59,12 @@ function shq(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+const EMOJI =
+  /[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\uFE0F\u20E3]/gu;
+
 function cleanForSpeech(raw: string): string {
   return raw
+    .replace(EMOJI, "")
     .replace(/<(thinking|thought)>[\s\S]*?<\/\1>/gi, "")
     .replace(/```[\s\S]*?```/g, " Code block. ")
     .replace(/[`*_#]/g, "")
@@ -77,7 +81,7 @@ export class SpeechStream {
   private inCode = false;
 
   push(delta: string): string {
-    for (const ch of delta) {
+    for (const ch of delta.replace(EMOJI, "")) {
       if (this.inCode) {
         if (ch === "`") {
           if (++this.ticks === 3) {

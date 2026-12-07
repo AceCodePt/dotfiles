@@ -1,9 +1,23 @@
-import type { Plugin } from "@opencode-ai/plugin";
+import { spawn } from "node:child_process";
 
-const PIPER_BIN = "piper-tts";
-const MODEL_PATH =
-  "/usr/share/piper-voices/en/en_US/lessac/medium/en_US-lessac-medium.onnx";
-const SAMPLE_RATE = "22050";
+// ============================================================================
+// Piper TTS Configuration — Tweak speed, voice, and audio settings here
+// ============================================================================
+const TTS_CONFIG = {
+  piperBin: "piper-tts",
+  modelPath:
+    "/usr/share/piper-voices/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+  sampleRate: "22050", // "22050" for medium/high models, "16000" for low models
+
+  // Speech speed: 1.0 = normal, < 1.0 = faster (e.g. 0.65), > 1.0 = slower
+  lengthScale: "0.5",
+
+  // Optional expressiveness & pacing tweaks:
+  noiseScale: "0.667", // Phoneme variability (default: 0.667)
+  noiseW: "0.8",       // Phoneme width/cadence variability (default: 0.8)
+  sentenceSilence: "0.05", // Pause in seconds between sentences (default: 0.2)
+} as const;
+// ============================================================================
 
 function cleanForSpeech(raw: string): string {
   return raw
@@ -14,44 +28,79 @@ function cleanForSpeech(raw: string): string {
     .trim();
 }
 
-export const PiperTTSPlugin: Plugin = async ({ client, $ }) => {
-  const spokenMessageIds = new Set<string>();
+function speak(text: string) {
+  const cleaned = cleanForSpeech(text);
+  if (!cleaned) return;
 
-  return {
-    event: async ({ event }) => {
-      if (event.type !== "session.idle") return;
+  const piper = spawn(TTS_CONFIG.piperBin, [
+    "--model",
+    TTS_CONFIG.modelPath,
+    "--length_scale",
+    TTS_CONFIG.lengthScale,
+    "--noise_scale",
+    TTS_CONFIG.noiseScale,
+    "--noise_w",
+    TTS_CONFIG.noiseW,
+    "--sentence_silence",
+    TTS_CONFIG.sentenceSilence,
+    "--output_raw",
+  ]);
 
-      const sessionID =
-        (event as any).properties?.sessionID ?? (event as any).sessionID;
-      if (!sessionID) return;
+  const player = spawn("pw-play", [
+    "--raw",
+    "--rate",
+    TTS_CONFIG.sampleRate,
+    "--channels",
+    "1",
+    "--format",
+    "s16",
+    "-",
+  ]);
 
+  piper.stdout.pipe(player.stdin);
+  piper.stdin.write(cleaned);
+  piper.stdin.end();
+}
+
+export default {
+  id: "piper-tts",
+  async setup(ctx: any) {
+    const ac = new AbortController();
+    const sessionText = new Map<string, string[]>();
+
+    void (async () => {
       try {
-        const response = await client.session.messages({
-          path: { id: sessionID },
-        });
-        const messages = response.data ?? [];
+        for await (const event of ctx.event.subscribe({ signal: ac.signal })) {
+          const data = event?.data ?? {};
+          const sessionID = data.sessionID;
+          if (!sessionID) continue;
 
-        const lastAssistant = [...messages]
-          .reverse()
-          .find((m: any) => m.info?.role === "assistant");
+          if (event.type === "session.text.ended" && typeof data.text === "string") {
+            const chunks = sessionText.get(sessionID) ?? [];
+            chunks.push(data.text);
+            sessionText.set(sessionID, chunks);
+          }
 
-        if (!lastAssistant || spokenMessageIds.has(lastAssistant.info.id)) {
-          return;
+          if (event.type === "session.execution.succeeded") {
+            const chunks = sessionText.get(sessionID) ?? [];
+            sessionText.delete(sessionID);
+            if (chunks.length > 0) {
+              speak(chunks.join("\n"));
+            }
+          }
+
+          if (
+            event.type === "session.execution.failed" ||
+            event.type === "session.execution.interrupted"
+          ) {
+            sessionText.delete(sessionID);
+          }
         }
-        spokenMessageIds.add(lastAssistant.info.id);
-
-        // Filter strictly for "text" parts so reasoning/thinking and tool calls are skipped
-        const textParts = (lastAssistant.parts ?? [])
-          .filter((p: any) => p.type === "text" && p.text)
-          .map((p: any) => p.text);
-
-        const spokenText = cleanForSpeech(textParts.join("\n"));
-        if (!spokenText) return;
-
-        await $`printf %s ${spokenText} | ${PIPER_BIN} --model ${MODEL_PATH} --output_raw | pw-play --raw --rate ${SAMPLE_RATE} --channels 1 --format s16 -`.quiet();
       } catch {
-        // Keep TUI uninterrupted if audio fails
+        // Ignore AbortError on plugin reload/unload
       }
-    },
-  };
+    })();
+
+    return () => ac.abort();
+  },
 };

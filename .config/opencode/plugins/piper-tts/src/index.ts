@@ -590,6 +590,17 @@ export default Plugin.define({
       shared.messages.delete(sessionID);
     }
 
+    async function flushSession(sessionID: string): Promise<void> {
+      const ids = shared.messages.get(sessionID);
+      if (!ids) return;
+      for (const messageID of ids) {
+        const stream = shared.streams.get(messageID);
+        if (!stream) continue;
+        const text = stream.flush();
+        if (text) await streamSpeech(sessionID, text).catch(() => {});
+      }
+    }
+
     await context.rpc.register(PiperRpc, {
       speak: async (input) => {
         const text = (input as { text?: unknown } | undefined)?.text;
@@ -675,12 +686,10 @@ export default Plugin.define({
 
           if (event.type === "session.text.ended") {
             const { sessionID, assistantMessageID } = event.data;
-            if (claimMessage(sessionID, assistantMessageID) === true) {
-              const stream = shared.streams.get(assistantMessageID);
-              if (stream) {
-                const text = stream.flush();
-                if (text) await streamSpeech(sessionID, text).catch(() => {});
-              }
+            const stream = shared.streams.get(assistantMessageID);
+            if (stream) {
+              const text = stream.flush();
+              if (text) await streamSpeech(sessionID, text).catch(() => {});
             }
             shared.streams.delete(assistantMessageID);
             shared.owners.delete(assistantMessageID);
@@ -692,6 +701,7 @@ export default Plugin.define({
             event.type === "session.execution.interrupted"
           ) {
             const sessionID = event.data.sessionID;
+            await flushSession(sessionID).catch(() => {});
             if (shared.streamed.has(sessionID)) {
               await finishSpeech(sessionID).catch(() => {});
             }
@@ -705,6 +715,8 @@ export default Plugin.define({
             if (!claimEvent(event.id)) continue;
 
             const sessionID = event.data.sessionID;
+            // Flush any tail that did not end on a sentence boundary.
+            await flushSession(sessionID).catch(() => {});
             const wasStreaming = shared.streamed.has(sessionID);
             shared.streamed.delete(sessionID);
             shared.canceled.delete(sessionID);

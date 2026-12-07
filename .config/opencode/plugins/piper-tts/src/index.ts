@@ -273,6 +273,29 @@ async function stopCore(): Promise<void> {
   }
 }
 
+/**
+ * Halts everything still owed to one session: playback, buffered sentences,
+ * queued text and any pending close. Used by /stop, voxtype and revert so the
+ * rest of a streamed reply never resumes mid-turn.
+ */
+async function cancelCore(sessionID: string): Promise<void> {
+  shared.canceled.add(sessionID);
+  cancelEnd(sessionID);
+  shared.deferred.delete(sessionID);
+
+  const ids = shared.messages.get(sessionID);
+  if (ids) {
+    for (const id of ids) {
+      shared.streams.delete(id);
+      shared.owners.delete(id);
+    }
+  }
+
+  if (shared.active?.sessionID === sessionID) {
+    await stopCore();
+  }
+}
+
 async function openCore(sessionID: string): Promise<Speech | null> {
   await stopCore();
 
@@ -426,6 +449,7 @@ async function flushMessage(
     const text = stream?.flush() ?? "";
     shared.streams.delete(messageID);
     shared.owners.delete(messageID);
+    if (shared.canceled.has(sessionID)) return;
     if (text) await writeRoute(sessionID, text).catch(() => {});
   });
 }
@@ -434,6 +458,13 @@ async function flushSession(sessionID: string): Promise<void> {
   await withLock(async () => {
     const ids = shared.messages.get(sessionID);
     if (!ids) return;
+    if (shared.canceled.has(sessionID)) {
+      for (const messageID of ids) {
+        shared.streams.delete(messageID);
+        shared.owners.delete(messageID);
+      }
+      return;
+    }
     for (const messageID of ids) {
       const stream = shared.streams.get(messageID);
       const text = stream?.flush() ?? "";
@@ -508,7 +539,11 @@ const PiperRpc = Rpc.define({
       output: EmptyOutput,
     },
     stop: {
-      input: { type: "object", additionalProperties: false },
+      input: {
+        type: "object",
+        properties: { sessionID: { type: "string" } },
+        additionalProperties: false,
+      },
       output: EmptyOutput,
     },
   },
@@ -584,10 +619,16 @@ async function finishSpeech(sessionID: string): Promise<void> {
   });
 }
 
-async function requestStop(): Promise<void> {
+async function requestStop(sessionID?: string): Promise<void> {
+  if (sessionID) {
+    shared.canceled.add(sessionID);
+    shared.deferred.delete(sessionID);
+  }
   await withLock(async () => {
-    if (IS_PRIMARY) return stopCore();
-    return callPrimary("stop", {});
+    if (IS_PRIMARY) {
+      return sessionID ? cancelCore(sessionID) : stopCore();
+    }
+    return callPrimary("stop", sessionID ? { sessionID } : {});
   });
 }
 
@@ -807,6 +848,11 @@ export default Plugin.define({
               shared.inbound.delete(oldest);
           }
 
+          if (shared.canceled.has(sessionID)) {
+            if (done) shared.inbound.delete(streamID);
+            return;
+          }
+
           if (text) await writeRoute(sessionID, text);
           if (done) {
             shared.inbound.delete(streamID);
@@ -815,8 +861,10 @@ export default Plugin.define({
         });
         return {};
       },
-      stop: async () => {
-        await requestStop();
+      stop: async (input) => {
+        const sessionID = (input as { sessionID?: unknown } | undefined)
+          ?.sessionID;
+        await requestStop(typeof sessionID === "string" ? sessionID : undefined);
         return {};
       },
     });
@@ -841,8 +889,7 @@ export default Plugin.define({
         name: "stop",
         description: "Stop Piper TTS playback immediately",
         async execute(input) {
-          shared.canceled.add(input.sessionID);
-          await requestStop();
+          await requestStop(input.sessionID);
         },
       });
     });
@@ -903,6 +950,7 @@ export default Plugin.define({
               await finishSpeech(sessionID).catch(() => {});
             }
             shared.streamed.delete(sessionID);
+            shared.canceled.delete(sessionID);
             shared.sessions.delete(sessionID);
             cleanupMessages(sessionID);
             continue;
@@ -916,6 +964,7 @@ export default Plugin.define({
 
             // Flush any tail that did not end on a sentence boundary.
             await flushSession(sessionID).catch(() => {});
+            const wasCanceled = shared.canceled.has(sessionID);
             const wasStreaming = shared.streamed.has(sessionID);
             shared.streamed.delete(sessionID);
             shared.canceled.delete(sessionID);
@@ -924,8 +973,8 @@ export default Plugin.define({
 
             if (wasStreaming) {
               await finishSpeech(sessionID).catch(() => {});
-              continue;
             }
+            if (wasCanceled || wasStreaming) continue;
 
             // Fallback for turns with no streamed text.
             if (!eligible(sessionID)) continue;
@@ -936,8 +985,7 @@ export default Plugin.define({
           }
 
           if (event.type === "session.revert.staged") {
-            shared.canceled.add(event.data.sessionID);
-            await requestStop().catch(() => {});
+            await requestStop(event.data.sessionID).catch(() => {});
           }
         }
       } catch {}
@@ -946,10 +994,13 @@ export default Plugin.define({
     void (async () => {
       try {
         for await (const _ of voxtype()) {
-          for (const sessionID of shared.streamed) {
-            shared.canceled.add(sessionID);
+          // Dictation starts: halt the rest of every streamed reply, not just
+          // the audio that happens to be playing right now.
+          const sessions = new Set(shared.streamed);
+          if (shared.active) sessions.add(shared.active.sessionID);
+          for (const sessionID of sessions) {
+            await requestStop(sessionID).catch(() => {});
           }
-          await requestStop();
         }
       } catch {}
     })();

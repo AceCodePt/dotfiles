@@ -623,6 +623,8 @@ async function requestStop(sessionID?: string): Promise<void> {
   if (sessionID) {
     shared.canceled.add(sessionID);
     shared.deferred.delete(sessionID);
+    // End this outbound stream; the next turn starts a fresh one with seq 1.
+    shared.outbound.delete(sessionID);
   }
   await withLock(async () => {
     if (IS_PRIMARY) {
@@ -838,8 +840,13 @@ export default Plugin.define({
         const done = data.done === true;
 
         await withLock(async () => {
+          const isNewStream = !shared.inbound.has(streamID);
           const state = shared.inbound.get(streamID) ?? { lastSeq: -1 };
           if (seq <= state.lastSeq) return; // duplicate or replayed
+
+          // A new stream means a new turn; clear a cancellation from the last one.
+          if (isNewStream) shared.canceled.delete(sessionID);
+
           state.lastSeq = seq;
           shared.inbound.set(streamID, state);
           if (shared.inbound.size > 64) {

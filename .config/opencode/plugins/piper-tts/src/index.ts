@@ -833,14 +833,13 @@ export default Plugin.define({
     })();
 
     return async () => {
-      for (const sessionID of shared.streamed) {
-        shared.canceled.add(sessionID);
-      }
+      // Do not stop playback here: a reload (config save, plugin edit) must not
+      // cut a reply mid-sentence. The detached pipe keeps playing and the next
+      // instance adopts it; `stop`/`/stop` still recover the pgid from storage.
       shared.live.delete(INSTANCE);
       for (const [sessionID, owner] of shared.sessions) {
         if (owner === INSTANCE) shared.sessions.delete(sessionID);
       }
-      await requestStop().catch(() => {});
       ac.abort();
     };
   },

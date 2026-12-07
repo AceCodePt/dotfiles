@@ -98,6 +98,11 @@ function cleanForSpeech(raw: string): string {
     .trim();
 }
 
+// Guard against the same reply being spoken twice by duplicated event handlers.
+const lastSpoken: { text: string; at: number } = ((globalThis as any)[
+  Symbol.for("piper-tts.last-spoken")
+] ??= { text: "", at: 0 });
+
 /**
  * Starts the piper | pw-play pipeline as its own process group and records the
  * group id, so stopping kills exactly these children and nothing else.
@@ -105,6 +110,11 @@ function cleanForSpeech(raw: string): string {
 export async function speakText(text: string): Promise<void> {
   const cleaned = cleanForSpeech(text);
   if (!cleaned) return;
+
+  const now = Date.now();
+  if (cleaned === lastSpoken.text && now - lastSpoken.at < 1500) return;
+  lastSpoken.text = cleaned;
+  lastSpoken.at = now;
 
   await stopSpeaking();
 

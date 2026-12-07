@@ -654,7 +654,9 @@ function findNvimSockets(runtimeDir: string): string[] {
   return found;
 }
 
-function isAlacrittyFocused(runtimeDir: string): boolean {
+type ActiveWindow = { address?: string; class?: string; tags?: string[] };
+
+function activeWindow(runtimeDir: string): ActiveWindow | null {
   try {
     const sig =
       process.env.HYPRLAND_INSTANCE_SIGNATURE ||
@@ -671,15 +673,21 @@ function isAlacrittyFocused(runtimeDir: string): boolean {
       },
     });
 
-    const win = JSON.parse(raw);
-    return (
-      win?.class === "Alacritty" ||
-      (Array.isArray(win?.tags) &&
-        win.tags.some((t: string) => t.startsWith("terminal")))
-    );
+    return JSON.parse(raw) as ActiveWindow;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function isTerminalWindow(win: ActiveWindow | null): boolean {
+  return (
+    !!win &&
+    (win.class === "Alacritty" ||
+      (Array.isArray(win.tags) &&
+        win.tags.some(
+          (t) => typeof t === "string" && t.startsWith("terminal"),
+        )))
+  );
 }
 
 async function* voxtype() {
@@ -774,7 +782,17 @@ export default Plugin.define({
 
     function eligible(sessionID: string): boolean {
       // hyprctl describes the primary's screen; skip it anywhere else.
-      if (IS_PRIMARY && !isAlacrittyFocused(runtimeDir)) return false;
+      if (IS_PRIMARY) {
+        const win = activeWindow(runtimeDir);
+        if (!isTerminalWindow(win)) return false;
+
+        // Only speak into the window that was focused when this turn started,
+        // not just any terminal (e.g. an ssh session to another machine).
+        const boundWindow = sessionToWindow.get(sessionID);
+        if (boundWindow && win?.address && win.address !== boundWindow) {
+          return false;
+        }
+      }
 
       const boundTermPid = sessionToTermPid.get(sessionID);
       if (boundTermPid) {
@@ -879,6 +897,8 @@ export default Plugin.define({
     const ac = new AbortController();
     // Maps each OpenCode sessionID -> unique Neovim tab terminal_job_pid
     const sessionToTermPid = new Map<string, number>();
+    // Maps each OpenCode sessionID -> Hyprland window that hosted the prompt
+    const sessionToWindow = new Map<string, string>();
 
     context.command.transform((input) => {
       input.add({
@@ -916,6 +936,10 @@ export default Plugin.define({
             const termPid = getActiveNvimTermPid(getRuntimeDir());
             if (termPid > 0) {
               sessionToTermPid.set(sessionID, termPid);
+            }
+            if (IS_PRIMARY) {
+              const win = activeWindow(getRuntimeDir());
+              if (win?.address) sessionToWindow.set(sessionID, win.address);
             }
             continue;
           }
@@ -960,6 +984,8 @@ export default Plugin.define({
             shared.canceled.delete(sessionID);
             shared.sessions.delete(sessionID);
             cleanupMessages(sessionID);
+            sessionToTermPid.delete(sessionID);
+            sessionToWindow.delete(sessionID);
             continue;
           }
 
@@ -977,6 +1003,8 @@ export default Plugin.define({
             shared.canceled.delete(sessionID);
             shared.sessions.delete(sessionID);
             cleanupMessages(sessionID);
+            sessionToTermPid.delete(sessionID);
+            sessionToWindow.delete(sessionID);
 
             if (wasStreaming) {
               await finishSpeech(sessionID).catch(() => {});

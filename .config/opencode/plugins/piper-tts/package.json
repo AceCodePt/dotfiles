@@ -1,6 +1,7 @@
 {
 	"name": "pipert-tts",
 	"version": "1.0.0",
+	"packageManager": "bun@1.4.4",
 	"type": "module",
 	"exports": {
 		".": "./src/index.ts"

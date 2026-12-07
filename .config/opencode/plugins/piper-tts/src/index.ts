@@ -55,36 +55,6 @@ const SPEAK_PIPELINE = [
 ].join(" ") +
   ` | pw-play --raw --rate ${TTS_CONFIG.sampleRate} --channels 1 --format s16 -`;
 
-// The server loads this plugin once per location, and every instance receives
-// every session event. Only the instance for the session's location, and only
-// the first one to see a given event, may act on it.
-const seenEvents: Set<string> = ((globalThis as any)[
-  Symbol.for("piper-tts.seen-events")
-] ??= new Set<string>());
-
-function claimEvent(id: string): boolean {
-  if (seenEvents.has(id)) return false;
-  seenEvents.add(id);
-  if (seenEvents.size > 256) {
-    const oldest = seenEvents.values().next().value;
-    if (oldest !== undefined) seenEvents.delete(oldest);
-  }
-  return true;
-}
-
-type Op = { pgid: number; started: number };
-
-// The operation currently being spoken on this machine (and only here).
-let active: Op | null = null;
-
-// Plugin-scoped durable storage; only the primary ever writes to it.
-type Store = {
-  get(key: string): Promise<unknown>;
-  set(key: string, value: unknown): Promise<void>;
-  remove(key: string): Promise<void>;
-};
-let store: Store | null = null;
-
 function shq(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
@@ -98,24 +68,147 @@ function cleanForSpeech(raw: string): string {
     .trim();
 }
 
-// Guard against the same reply being spoken twice by duplicated event handlers.
-const lastSpoken: { text: string; at: number } = ((globalThis as any)[
-  Symbol.for("piper-tts.last-spoken")
-] ??= { text: "", at: 0 });
+// ============================================================================
+// Streaming cleaner: turns assistant text deltas into speakable lines
+// ============================================================================
+export class SpeechStream {
+  private text = "";
+  private ticks = 0;
+  private inCode = false;
 
-/**
- * Starts the piper | pw-play pipeline as its own process group and records the
- * group id, so stopping kills exactly these children and nothing else.
- */
-export async function speakText(text: string): Promise<void> {
-  const cleaned = cleanForSpeech(text);
-  if (!cleaned) return;
+  push(delta: string): string {
+    for (const ch of delta) {
+      if (this.inCode) {
+        if (ch === "`") {
+          if (++this.ticks === 3) {
+            this.inCode = false;
+            this.ticks = 0;
+          }
+        } else {
+          this.ticks = 0;
+        }
+        continue;
+      }
 
-  const now = Date.now();
-  if (cleaned === lastSpoken.text && now - lastSpoken.at < 1500) return;
-  lastSpoken.text = cleaned;
-  lastSpoken.at = now;
+      if (ch === "`") {
+        if (++this.ticks === 3) {
+          this.text += " Code block. ";
+          this.ticks = 0;
+          this.inCode = true;
+        }
+        continue;
+      }
 
+      // Stray inline backticks are dropped; markdown emphasis is noise.
+      this.ticks = 0;
+      if (ch === "*" || ch === "_" || ch === "#") continue;
+      this.text += ch;
+    }
+
+    return this.drain(false);
+  }
+
+  flush(): string {
+    this.ticks = 0;
+    this.inCode = false;
+    return this.drain(true);
+  }
+
+  private drain(final: boolean): string {
+    const lines: string[] = [];
+
+    for (;;) {
+      const match = /[\n]|[.!?](?=\s)/.exec(this.text);
+      if (match) {
+        const end = match.index + match[0].length;
+        const line = this.text.slice(0, end).replace(/\s+/g, " ").trim();
+        if (line) lines.push(line);
+        this.text = this.text.slice(end);
+        continue;
+      }
+
+      // Keep audio flowing on long unpunctuated runs.
+      if (this.text.length > 240) {
+        const cut = this.text.lastIndexOf(" ", 240);
+        if (cut > 0) {
+          const line = this.text.slice(0, cut).replace(/\s+/g, " ").trim();
+          if (line) lines.push(line);
+          this.text = this.text.slice(cut + 1);
+          continue;
+        }
+      }
+
+      break;
+    }
+
+    if (final) {
+      const rest = this.text.replace(/\s+/g, " ").trim();
+      if (rest) lines.push(rest);
+      this.text = "";
+    }
+
+    return lines.length ? lines.join("\n") + "\n" : "";
+  }
+}
+// ============================================================================
+
+// ============================================================================
+// Cross-instance state (the server loads this plugin once per location, and
+// every instance receives every event, so coordination lives on globalThis)
+// ============================================================================
+type Speech = {
+  pgid: number;
+  started: number;
+  stdin: ChildProcess["stdin"];
+  sessionID: string;
+};
+
+type Shared = {
+  active: Speech | null;
+  owners: Map<string, { instance: string; speak: boolean }>;
+  streams: Map<string, SpeechStream>;
+  messages: Map<string, Set<string>>;
+  streamed: Set<string>;
+  canceled: Set<string>;
+  seenEvents: Set<string>;
+  lastSpoken: { text: string; at: number };
+};
+
+const shared: Shared = ((globalThis as any)[
+  Symbol.for("piper-tts.shared")
+] ??= {
+  active: null,
+  owners: new Map(),
+  streams: new Map(),
+  messages: new Map(),
+  streamed: new Set(),
+  canceled: new Set(),
+  seenEvents: new Set(),
+  lastSpoken: { text: "", at: 0 },
+} satisfies Shared);
+
+const INSTANCE = `${process.pid}:${Math.random().toString(36).slice(2)}`;
+
+function claimEvent(id: string): boolean {
+  if (shared.seenEvents.has(id)) return false;
+  shared.seenEvents.add(id);
+  if (shared.seenEvents.size > 256) {
+    const oldest = shared.seenEvents.values().next().value;
+    if (oldest !== undefined) shared.seenEvents.delete(oldest);
+  }
+  return true;
+}
+// ============================================================================
+
+// Plugin-scoped durable storage; only the primary ever writes to it.
+type Store = {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown): Promise<void>;
+  remove(key: string): Promise<void>;
+};
+let store: Store | null = null;
+
+async function openSpeech(sessionID: string): Promise<Speech | null> {
   await stopSpeaking();
 
   const child = spawn("bash", ["-lc", SPEAK_PIPELINE], {
@@ -123,16 +216,71 @@ export async function speakText(text: string): Promise<void> {
     stdio: ["pipe", "ignore", "ignore"],
   });
   child.on("error", () => {});
-  if (!child.pid) return;
+  if (!child.pid) return null;
 
   child.stdin?.on("error", () => {});
-  child.stdin?.write(cleaned);
-  child.stdin?.end();
 
-  active = { pgid: child.pid, started: Date.now() };
+  const speech: Speech = {
+    pgid: child.pid,
+    started: Date.now(),
+    stdin: child.stdin,
+    sessionID,
+  };
+  shared.active = speech;
+
+  child.on("exit", () => {
+    if (shared.active?.pgid === speech.pgid) {
+      shared.active = null;
+      if (IS_PRIMARY && store) {
+        void store.remove("tts/active").catch(() => {});
+      }
+    }
+  });
+
   if (IS_PRIMARY && store) {
-    await store.set("tts/active", active).catch(() => {});
+    await store
+      .set("tts/active", { pgid: speech.pgid, started: speech.started })
+      .catch(() => {});
   }
+
+  return speech;
+}
+
+async function writeSpeech(sessionID: string, text: string): Promise<void> {
+  if (!text) return;
+  let speech = shared.active;
+  if (!speech || speech.sessionID !== sessionID) {
+    speech = await openSpeech(sessionID);
+  }
+  if (!speech) return;
+  speech.stdin?.write(text.endsWith("\n") ? text : `${text}\n`);
+}
+
+async function endSpeech(sessionID: string): Promise<void> {
+  const speech = shared.active;
+  if (speech && speech.sessionID === sessionID) {
+    speech.stdin?.end();
+  }
+}
+
+/**
+ * Speaks a complete block of text (used by /talk and by the fallback path when
+ * no streaming text was seen).
+ */
+export async function speakText(text: string): Promise<void> {
+  const cleaned = cleanForSpeech(text);
+  if (!cleaned) return;
+
+  const now = Date.now();
+  if (cleaned === shared.lastSpoken.text && now - shared.lastSpoken.at < 1500)
+    return;
+  shared.lastSpoken.text = cleaned;
+  shared.lastSpoken.at = now;
+
+  const speech = await openSpeech("one-shot");
+  if (!speech) return;
+  speech.stdin?.write(`${cleaned}\n`);
+  speech.stdin?.end();
 }
 
 /**
@@ -141,11 +289,13 @@ export async function speakText(text: string): Promise<void> {
  * module-level handle is gone.
  */
 export async function stopSpeaking(): Promise<void> {
-  let op = active;
-  active = null;
+  let op = shared.active as { pgid?: number; started?: number } | null;
+  shared.active = null;
 
   if (!op && IS_PRIMARY && store) {
-    op = (await store.get("tts/active").catch(() => undefined)) as Op | null;
+    op = (await store.get("tts/active").catch(() => undefined)) as {
+      pgid?: number;
+    } | null;
   }
 
   if (op?.pgid) {
@@ -164,6 +314,8 @@ export async function stopSpeaking(): Promise<void> {
 // ============================================================================
 const RPC_ID = "piper-tts";
 
+const EmptyOutput = { type: "object", additionalProperties: false } as const;
+
 const PiperRpc = Rpc.define({
   id: RPC_ID,
   methods: {
@@ -174,11 +326,32 @@ const PiperRpc = Rpc.define({
         required: ["text"],
         additionalProperties: false,
       },
-      output: { type: "object", additionalProperties: false },
+      output: EmptyOutput,
+    },
+    chunk: {
+      input: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string" },
+          text: { type: "string" },
+        },
+        required: ["sessionID", "text"],
+        additionalProperties: false,
+      },
+      output: EmptyOutput,
+    },
+    end: {
+      input: {
+        type: "object",
+        properties: { sessionID: { type: "string" } },
+        required: ["sessionID"],
+        additionalProperties: false,
+      },
+      output: EmptyOutput,
     },
     stop: {
       input: { type: "object", additionalProperties: false },
-      output: { type: "object", additionalProperties: false },
+      output: EmptyOutput,
     },
   },
   events: {},
@@ -222,6 +395,21 @@ function callPrimary(method: string, input: unknown): Promise<void> {
 async function requestSpeak(text: string): Promise<void> {
   if (IS_PRIMARY) return speakText(text);
   return callPrimary("speak", { text });
+}
+
+async function streamSpeech(
+  sessionID: string,
+  text: string,
+): Promise<void> {
+  if (!text) return;
+  shared.streamed.add(sessionID);
+  if (IS_PRIMARY) return writeSpeech(sessionID, text);
+  return callPrimary("chunk", { sessionID, text });
+}
+
+async function finishSpeech(sessionID: string): Promise<void> {
+  if (IS_PRIMARY) return endSpeech(sessionID);
+  return callPrimary("end", { sessionID });
 }
 
 async function requestStop(): Promise<void> {
@@ -360,10 +548,64 @@ export default Plugin.define({
   async setup(context) {
     store = context.storage as unknown as Store;
 
+    const runtimeDir = getRuntimeDir();
+
+    function eligible(sessionID: string): boolean {
+      // hyprctl describes the primary's screen; skip it anywhere else.
+      if (IS_PRIMARY && !isAlacrittyFocused(runtimeDir)) return false;
+
+      const boundTermPid = sessionToTermPid.get(sessionID);
+      if (boundTermPid) {
+        return getActiveNvimTermPid(runtimeDir) === boundTermPid;
+      }
+      return true;
+    }
+
+    function claimMessage(
+      sessionID: string,
+      messageID: string,
+    ): boolean | undefined {
+      let owner = shared.owners.get(messageID);
+      if (!owner) {
+        owner = { instance: INSTANCE, speak: eligible(sessionID) };
+        shared.owners.set(messageID, owner);
+
+        let ids = shared.messages.get(sessionID);
+        if (!ids) {
+          ids = new Set();
+          shared.messages.set(sessionID, ids);
+        }
+        ids.add(messageID);
+      }
+      return owner.instance === INSTANCE ? owner.speak : undefined;
+    }
+
+    function cleanupMessages(sessionID: string): void {
+      const ids = shared.messages.get(sessionID);
+      if (!ids) return;
+      for (const id of ids) {
+        shared.owners.delete(id);
+        shared.streams.delete(id);
+      }
+      shared.messages.delete(sessionID);
+    }
+
     await context.rpc.register(PiperRpc, {
       speak: async (input) => {
         const text = (input as { text?: unknown } | undefined)?.text;
         if (typeof text === "string") await requestSpeak(text);
+        return {};
+      },
+      chunk: async (input) => {
+        const data = input as { sessionID?: unknown; text?: unknown };
+        if (typeof data?.sessionID === "string" && typeof data.text === "string")
+          await streamSpeech(data.sessionID, data.text);
+        return {};
+      },
+      end: async (input) => {
+        const sessionID = (input as { sessionID?: unknown } | undefined)
+          ?.sessionID;
+        if (typeof sessionID === "string") await finishSpeech(sessionID);
         return {};
       },
       stop: async () => {
@@ -375,6 +617,7 @@ export default Plugin.define({
     const ac = new AbortController();
     // Maps each OpenCode sessionID -> unique Neovim tab terminal_job_pid
     const sessionToTermPid = new Map<string, number>();
+
     context.command.transform((input) => {
       input.add({
         name: "talk",
@@ -390,7 +633,8 @@ export default Plugin.define({
       input.add({
         name: "stop",
         description: "Stop Piper TTS playback immediately",
-        async execute() {
+        async execute(input) {
+          shared.canceled.add(input.sessionID);
           await requestStop();
         },
       });
@@ -401,48 +645,107 @@ export default Plugin.define({
         for await (const event of context.event.subscribe({
           signal: ac.signal,
         })) {
-          // Bind sessionID to the active Neovim tab's terminal_job_pid when the turn starts
           if (event.type === "session.execution.started") {
+            // Bind sessionID to the active Neovim tab's terminal_job_pid
+            const sessionID = event.data.sessionID;
+            shared.canceled.delete(sessionID);
+            shared.streamed.delete(sessionID);
             const termPid = getActiveNvimTermPid(getRuntimeDir());
             if (termPid > 0) {
-              sessionToTermPid.set(event.data.sessionID, termPid);
+              sessionToTermPid.set(sessionID, termPid);
             }
+            continue;
           }
 
-          // When the turn finishes, verify BOTH Alacritty focus AND exact Neovim tab PID
-          if (event.type === "session.execution.succeeded") {
-            // Several plugin instances receive the same event; speak once.
-            if (!claimEvent(event.id)) continue;
+          if (event.type === "session.text.delta") {
+            const { sessionID, assistantMessageID, delta } = event.data;
+            if (shared.canceled.has(sessionID)) continue;
+            if (claimMessage(sessionID, assistantMessageID) !== true) continue;
 
-            const runtimeDir = getRuntimeDir();
-            // hyprctl describes the primary's screen; skip it anywhere else.
-            if (IS_PRIMARY && !isAlacrittyFocused(runtimeDir)) continue;
-
-            const boundTermPid = sessionToTermPid.get(event.data.sessionID);
-            if (boundTermPid) {
-              const currentTermPid = getActiveNvimTermPid(runtimeDir);
-              if (currentTermPid !== boundTermPid) continue;
+            let stream = shared.streams.get(assistantMessageID);
+            if (!stream) {
+              stream = new SpeechStream();
+              shared.streams.set(assistantMessageID, stream);
             }
 
-            const text = await getLastText(context, event.data.sessionID);
+            const text = stream.push(delta);
+            if (text) await streamSpeech(sessionID, text).catch(() => {});
+            continue;
+          }
+
+          if (event.type === "session.text.ended") {
+            const { sessionID, assistantMessageID } = event.data;
+            if (claimMessage(sessionID, assistantMessageID) === true) {
+              const stream = shared.streams.get(assistantMessageID);
+              if (stream) {
+                const text = stream.flush();
+                if (text) await streamSpeech(sessionID, text).catch(() => {});
+              }
+            }
+            shared.streams.delete(assistantMessageID);
+            shared.owners.delete(assistantMessageID);
+            continue;
+          }
+
+          if (
+            event.type === "session.execution.failed" ||
+            event.type === "session.execution.interrupted"
+          ) {
+            const sessionID = event.data.sessionID;
+            if (shared.streamed.has(sessionID)) {
+              await finishSpeech(sessionID).catch(() => {});
+            }
+            shared.streamed.delete(sessionID);
+            cleanupMessages(sessionID);
+            continue;
+          }
+
+          if (event.type === "session.execution.succeeded") {
+            // Several plugin instances receive the same event; act once.
+            if (!claimEvent(event.id)) continue;
+
+            const sessionID = event.data.sessionID;
+            const wasStreaming = shared.streamed.has(sessionID);
+            shared.streamed.delete(sessionID);
+            shared.canceled.delete(sessionID);
+            cleanupMessages(sessionID);
+
+            if (wasStreaming) {
+              await finishSpeech(sessionID).catch(() => {});
+              continue;
+            }
+
+            // Fallback for turns with no streamed text.
+            if (!eligible(sessionID)) continue;
+
+            const text = await getLastText(context, sessionID);
             if (text) await requestSpeak(text).catch(() => {});
+            continue;
           }
 
           if (event.type === "session.revert.staged") {
+            shared.canceled.add(event.data.sessionID);
             await requestStop().catch(() => {});
           }
         }
       } catch {}
     })();
+
     void (async () => {
       try {
         for await (const _ of voxtype()) {
+          for (const sessionID of shared.streamed) {
+            shared.canceled.add(sessionID);
+          }
           await requestStop();
         }
       } catch {}
     })();
 
     return async () => {
+      for (const sessionID of shared.streamed) {
+        shared.canceled.add(sessionID);
+      }
       await requestStop().catch(() => {});
       ac.abort();
     };

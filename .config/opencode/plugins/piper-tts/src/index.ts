@@ -59,12 +59,8 @@ function shq(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-const EMOJI =
-  /[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\uFE0F\u20E3]/gu;
-
 function cleanForSpeech(raw: string): string {
   return raw
-    .replace(EMOJI, "")
     .replace(/<(thinking|thought)>[\s\S]*?<\/\1>/gi, "")
     .replace(/```[\s\S]*?```/g, " Code block. ")
     .replace(/[`*_#]/g, "")
@@ -81,7 +77,7 @@ export class SpeechStream {
   private inCode = false;
 
   push(delta: string): string {
-    for (const ch of delta.replace(EMOJI, "")) {
+    for (const ch of delta) {
       if (this.inCode) {
         if (ch === "`") {
           if (++this.ticks === 3) {
@@ -169,6 +165,7 @@ type Speech = {
 
 type Shared = {
   active: Speech | null;
+  sessions: Map<string, string>;
   owners: Map<string, { instance: string; speak: boolean }>;
   streams: Map<string, SpeechStream>;
   messages: Map<string, Set<string>>;
@@ -182,6 +179,7 @@ const shared: Shared = ((globalThis as any)[
   Symbol.for("piper-tts.shared")
 ] ??= {
   active: null,
+  sessions: new Map(),
   owners: new Map(),
   streams: new Map(),
   messages: new Map(),
@@ -208,6 +206,10 @@ function withLock<T>(fn: () => Promise<T> | T): Promise<T> {
 }
 
 const INSTANCE = `${process.pid}:${Math.random().toString(36).slice(2)}`;
+
+function ownsSession(sessionID: string): boolean {
+  return shared.sessions.get(sessionID) === INSTANCE;
+}
 
 function claimEvent(id: string): boolean {
   if (shared.seenEvents.has(id)) return false;
@@ -715,6 +717,10 @@ export default Plugin.define({
           if (event.type === "session.execution.started") {
             // Bind sessionID to the active Neovim tab's terminal_job_pid
             const sessionID = event.data.sessionID;
+            if (!shared.sessions.has(sessionID)) {
+              shared.sessions.set(sessionID, INSTANCE);
+            }
+            if (!ownsSession(sessionID)) continue;
             shared.canceled.delete(sessionID);
             shared.streamed.delete(sessionID);
             const termPid = getActiveNvimTermPid(getRuntimeDir());
@@ -726,6 +732,7 @@ export default Plugin.define({
 
           if (event.type === "session.text.delta") {
             const { sessionID, assistantMessageID, delta } = event.data;
+            if (!ownsSession(sessionID)) continue;
             if (shared.canceled.has(sessionID)) continue;
             if (claimMessage(sessionID, assistantMessageID) !== true) continue;
 
@@ -741,6 +748,7 @@ export default Plugin.define({
           }
 
           if (event.type === "session.text.ended") {
+            if (!ownsSession(event.data.sessionID)) continue;
             await flushMessage(
               event.data.sessionID,
               event.data.assistantMessageID,
@@ -753,25 +761,29 @@ export default Plugin.define({
             event.type === "session.execution.interrupted"
           ) {
             const sessionID = event.data.sessionID;
+            if (!ownsSession(sessionID)) continue;
             await flushSession(sessionID).catch(() => {});
             if (shared.streamed.has(sessionID)) {
               await finishSpeech(sessionID).catch(() => {});
             }
             shared.streamed.delete(sessionID);
+            shared.sessions.delete(sessionID);
             cleanupMessages(sessionID);
             continue;
           }
 
           if (event.type === "session.execution.succeeded") {
+            const sessionID = event.data.sessionID;
+            if (!ownsSession(sessionID)) continue;
             // Several plugin instances receive the same event; act once.
             if (!claimEvent(event.id)) continue;
 
-            const sessionID = event.data.sessionID;
             // Flush any tail that did not end on a sentence boundary.
             await flushSession(sessionID).catch(() => {});
             const wasStreaming = shared.streamed.has(sessionID);
             shared.streamed.delete(sessionID);
             shared.canceled.delete(sessionID);
+            shared.sessions.delete(sessionID);
             cleanupMessages(sessionID);
 
             if (wasStreaming) {

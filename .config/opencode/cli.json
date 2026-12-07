@@ -13,17 +13,38 @@
   },
   "diffs": {
     "wrap": "word",
-    "view": "unified"
+    "view": "auto"
   },
   "session": {
-    "sidebar": "auto",
+    "sidebar": "hide",
     "scrollbar": false,
     "thinking": "show",
-    "verbosity": "high"
+    "markdown": "rendered",
+    "grouping": "none",
+    "verbosity": "high",
+    "image_preview": false,
+    "tps": false,
+    "new_location": "launch",
+    "permissions": "prompt",
+    "submit_scroll": "bottom"
   },
   "animations": true,
   "tabs": {
     "mode": "off",
     "scope": "cwd"
-  }
+  },
+  "debug": {
+    "devtools": false
+  },
+  "terminal": {
+    "copy": "select",
+    "title": false
+  },
+  "attention": {
+    "volume": 0
+  },
+  "prompt": {
+    "paste": "compact"
+  },
+  "mouse": false
 }

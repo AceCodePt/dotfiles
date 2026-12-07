@@ -166,6 +166,7 @@ type Speech = {
 type Shared = {
   active: Speech | null;
   sessions: Map<string, string>;
+  live: Set<string>;
   owners: Map<string, { instance: string; speak: boolean }>;
   streams: Map<string, SpeechStream>;
   messages: Map<string, Set<string>>;
@@ -180,6 +181,7 @@ const shared: Shared = ((globalThis as any)[
 ] ??= {
   active: null,
   sessions: new Map(),
+  live: new Set(),
   owners: new Map(),
   streams: new Map(),
   messages: new Map(),
@@ -208,7 +210,13 @@ function withLock<T>(fn: () => Promise<T> | T): Promise<T> {
 const INSTANCE = `${process.pid}:${Math.random().toString(36).slice(2)}`;
 
 function ownsSession(sessionID: string): boolean {
-  return shared.sessions.get(sessionID) === INSTANCE;
+  const owner = shared.sessions.get(sessionID);
+  // Adopt a turn whose owner was unloaded (plugin reload, instance disposal).
+  if (!owner || !shared.live.has(owner)) {
+    shared.sessions.set(sessionID, INSTANCE);
+    return true;
+  }
+  return owner === INSTANCE;
 }
 
 function claimEvent(id: string): boolean {
@@ -617,6 +625,11 @@ export default Plugin.define({
   async setup(context) {
     store = context.storage as unknown as Store;
 
+    shared.live.add(INSTANCE);
+    for (const [sessionID, owner] of shared.sessions) {
+      if (!shared.live.has(owner)) shared.sessions.delete(sessionID);
+    }
+
     const runtimeDir = getRuntimeDir();
 
     function eligible(sessionID: string): boolean {
@@ -717,10 +730,7 @@ export default Plugin.define({
           if (event.type === "session.execution.started") {
             // Bind sessionID to the active Neovim tab's terminal_job_pid
             const sessionID = event.data.sessionID;
-            if (!shared.sessions.has(sessionID)) {
-              shared.sessions.set(sessionID, INSTANCE);
-            }
-            if (!ownsSession(sessionID)) continue;
+            shared.sessions.set(sessionID, INSTANCE);
             shared.canceled.delete(sessionID);
             shared.streamed.delete(sessionID);
             const termPid = getActiveNvimTermPid(getRuntimeDir());
@@ -821,6 +831,10 @@ export default Plugin.define({
     return async () => {
       for (const sessionID of shared.streamed) {
         shared.canceled.add(sessionID);
+      }
+      shared.live.delete(INSTANCE);
+      for (const [sessionID, owner] of shared.sessions) {
+        if (owner === INSTANCE) shared.sessions.delete(sessionID);
       }
       await requestStop().catch(() => {});
       ac.abort();

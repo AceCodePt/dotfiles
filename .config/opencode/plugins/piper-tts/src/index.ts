@@ -12,7 +12,7 @@ const TTS_CONFIG = {
   modelPath:
     "/usr/share/piper-voices/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
   sampleRate: "22050",
-  lengthScale: "1",
+  lengthScale: "0.5",
   sentenceSilence: "0.1",
 } as const;
 // ============================================================================
@@ -43,16 +43,17 @@ function selfName(): string {
 const IS_PRIMARY = selfName() === PRIMARY;
 // ============================================================================
 
-const SPEAK_PIPELINE = [
-  TTS_CONFIG.piperBin,
-  "--model",
-  TTS_CONFIG.modelPath,
-  "--length_scale",
-  TTS_CONFIG.lengthScale,
-  "--sentence_silence",
-  TTS_CONFIG.sentenceSilence,
-  "--output_raw",
-].join(" ") +
+const SPEAK_PIPELINE =
+  [
+    TTS_CONFIG.piperBin,
+    "--model",
+    TTS_CONFIG.modelPath,
+    "--length_scale",
+    TTS_CONFIG.lengthScale,
+    "--sentence_silence",
+    TTS_CONFIG.sentenceSilence,
+    "--output_raw",
+  ].join(" ") +
   ` | pw-play --raw --rate ${TTS_CONFIG.sampleRate} --channels 1 --format s16 -`;
 
 function shq(value: string): string {
@@ -174,6 +175,10 @@ type Shared = {
   canceled: Set<string>;
   seenEvents: Set<string>;
   lastSpoken: { text: string; at: number };
+  inbound: Map<string, { lastSeq: number }>;
+  outbound: Map<string, { streamID: string; seq: number }>;
+  deferred: Map<string, string>;
+  endTimers: Map<string, ReturnType<typeof setTimeout>>;
 };
 
 const shared: Shared = (() => {
@@ -191,6 +196,10 @@ const shared: Shared = (() => {
   state.canceled ??= new Set();
   state.seenEvents ??= new Set();
   state.lastSpoken ??= { text: "", at: 0 };
+  state.inbound ??= new Map();
+  state.outbound ??= new Map();
+  state.deferred ??= new Map();
+  state.endTimers ??= new Map();
 
   return state as Shared;
 })();
@@ -285,12 +294,24 @@ async function openCore(sessionID: string): Promise<Speech | null> {
   shared.active = speech;
 
   child.on("exit", () => {
-    if (shared.active?.pgid === speech.pgid) {
-      shared.active = null;
-      if (IS_PRIMARY && store) {
-        void store.remove("tts/active").catch(() => {});
-      }
+    if (shared.active?.pgid !== speech.pgid) return;
+    shared.active = null;
+    if (IS_PRIMARY && store) {
+      void store.remove("tts/active").catch(() => {});
     }
+
+    // Play anything that was queued behind this pipe, intact and in order.
+    void withLock(async () => {
+      if (shared.active) return;
+      const next = shared.deferred.entries().next();
+      if (next.done) return;
+      const [sessionID, text] = next.value;
+      shared.deferred.delete(sessionID);
+      const following = await openCore(sessionID);
+      if (!following) return;
+      following.stdin?.write(text);
+      scheduleEndCore(sessionID);
+    }).catch(() => {});
   });
 
   if (IS_PRIMARY && store) {
@@ -305,17 +326,47 @@ async function openCore(sessionID: string): Promise<Speech | null> {
 async function writeCore(sessionID: string, text: string): Promise<void> {
   if (!text) return;
 
-  let speech = shared.active;
-  if (speech?.stdin?.writableEnded || speech?.stdin?.destroyed) {
-    speech = null;
+  cancelEnd(sessionID);
+
+  const speech = shared.active;
+  if (
+    speech &&
+    (speech.stdin?.writableEnded ||
+      speech.stdin?.destroyed ||
+      speech.sessionID !== sessionID)
+  ) {
+    // Never cut a pipe mid-sentence for another stream; queue behind it.
+    const line = text.endsWith("\n") ? text : `${text}\n`;
+    shared.deferred.set(
+      sessionID,
+      (shared.deferred.get(sessionID) ?? "") + line,
+    );
+    shared.streamed.add(sessionID);
+    return;
   }
-  if (!speech || speech.sessionID !== sessionID) {
-    speech = await openCore(sessionID);
-  }
-  if (!speech) return;
+
+  const target = speech ?? (await openCore(sessionID));
+  if (!target) return;
 
   shared.streamed.add(sessionID);
-  speech.stdin?.write(text.endsWith("\n") ? text : `${text}\n`);
+  target.stdin?.write(text.endsWith("\n") ? text : `${text}\n`);
+}
+
+function cancelEnd(sessionID: string): void {
+  const timer = shared.endTimers.get(sessionID);
+  if (timer) {
+    clearTimeout(timer);
+    shared.endTimers.delete(sessionID);
+  }
+}
+
+function scheduleEndCore(sessionID: string, delay = 1000): void {
+  cancelEnd(sessionID);
+  const timer = setTimeout(() => {
+    shared.endTimers.delete(sessionID);
+    void withLock(() => endCore(sessionID)).catch(() => {});
+  }, delay);
+  shared.endTimers.set(sessionID, timer);
 }
 
 async function endCore(sessionID: string): Promise<void> {
@@ -325,11 +376,45 @@ async function endCore(sessionID: string): Promise<void> {
   }
 }
 
+function outboundFor(sessionID: string): {
+  streamID: string;
+  seq: number;
+} {
+  let out = shared.outbound.get(sessionID);
+  if (!out) {
+    out = {
+      streamID: `${sessionID}:${Date.now()}:${Math.random()
+        .toString(36)
+        .slice(2)}`,
+      seq: 0,
+    };
+    shared.outbound.set(sessionID, out);
+  }
+  return out;
+}
+
+async function sendChunk(
+  sessionID: string,
+  text: string,
+  done = false,
+): Promise<void> {
+  const out = outboundFor(sessionID);
+  out.seq += 1;
+  await callPrimary("chunk", {
+    sessionID,
+    streamID: out.streamID,
+    seq: out.seq,
+    text,
+    done,
+  });
+  if (done) shared.outbound.delete(sessionID);
+}
+
 async function writeRoute(sessionID: string, text: string): Promise<void> {
   if (!text) return;
   shared.streamed.add(sessionID);
   if (IS_PRIMARY) return writeCore(sessionID, text);
-  return callPrimary("chunk", { sessionID, text });
+  return sendChunk(sessionID, text);
 }
 
 async function flushMessage(
@@ -412,18 +497,12 @@ const PiperRpc = Rpc.define({
         type: "object",
         properties: {
           sessionID: { type: "string" },
+          streamID: { type: "string" },
+          seq: { type: "integer" },
           text: { type: "string" },
+          done: { type: "boolean" },
         },
-        required: ["sessionID", "text"],
-        additionalProperties: false,
-      },
-      output: EmptyOutput,
-    },
-    end: {
-      input: {
-        type: "object",
-        properties: { sessionID: { type: "string" } },
-        required: ["sessionID"],
+        required: ["sessionID", "streamID", "seq", "text"],
         additionalProperties: false,
       },
       output: EmptyOutput,
@@ -436,7 +515,7 @@ const PiperRpc = Rpc.define({
   events: {},
 });
 
-function callPrimary(method: string, input: unknown): Promise<void> {
+function callPrimaryOnce(method: string, input: unknown): Promise<void> {
   const command = `${PRIMARY_OPENCODE} api POST /api/rpc/${RPC_ID}/${method} --data ${shq(
     JSON.stringify({ input }),
   )}`;
@@ -450,6 +529,14 @@ function callPrimary(method: string, input: unknown): Promise<void> {
         "BatchMode=yes",
         "-o",
         "ConnectTimeout=5",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ControlMaster=auto",
+        "-o",
+        "ControlPath=/tmp/piper-tts-%C",
+        "-o",
+        "ControlPersist=60",
         SSH_TARGET,
         command,
       ],
@@ -464,11 +551,19 @@ function callPrimary(method: string, input: unknown): Promise<void> {
     child.on("close", (code) => {
       if (code === 0) resolve();
       else
-        reject(
-          new Error(`ssh ${SSH_TARGET} exited ${code}: ${stderr.trim()}`),
-        );
+        reject(new Error(`ssh ${SSH_TARGET} exited ${code}: ${stderr.trim()}`));
     });
   });
+}
+
+async function callPrimary(method: string, input: unknown): Promise<void> {
+  try {
+    return await callPrimaryOnce(method, input);
+  } catch (error) {
+    // A lost chunk would be a silent gap; retry once on the idempotent path.
+    if (method !== "chunk") throw error;
+    await callPrimaryOnce(method, input);
+  }
 }
 
 async function requestSpeak(text: string): Promise<void> {
@@ -476,18 +571,16 @@ async function requestSpeak(text: string): Promise<void> {
   await withLock(() => callPrimary("speak", { text }));
 }
 
-async function streamSpeech(
-  sessionID: string,
-  text: string,
-): Promise<void> {
+async function streamSpeech(sessionID: string, text: string): Promise<void> {
   if (!text) return;
   await withLock(() => writeRoute(sessionID, text));
 }
 
 async function finishSpeech(sessionID: string): Promise<void> {
   await withLock(async () => {
-    if (IS_PRIMARY) return endCore(sessionID);
-    return callPrimary("end", { sessionID });
+    if (IS_PRIMARY) return scheduleEndCore(sessionID);
+    if (!shared.outbound.has(sessionID)) return;
+    return sendChunk(sessionID, "", true);
   });
 }
 
@@ -683,15 +776,43 @@ export default Plugin.define({
         return {};
       },
       chunk: async (input) => {
-        const data = input as { sessionID?: unknown; text?: unknown };
-        if (typeof data?.sessionID === "string" && typeof data.text === "string")
-          await streamSpeech(data.sessionID, data.text);
-        return {};
-      },
-      end: async (input) => {
-        const sessionID = (input as { sessionID?: unknown } | undefined)
-          ?.sessionID;
-        if (typeof sessionID === "string") await finishSpeech(sessionID);
+        const data = input as {
+          sessionID?: unknown;
+          streamID?: unknown;
+          seq?: unknown;
+          text?: unknown;
+          done?: unknown;
+        };
+        if (
+          typeof data?.sessionID !== "string" ||
+          typeof data.streamID !== "string" ||
+          typeof data.seq !== "number"
+        )
+          return {};
+
+        const sessionID = data.sessionID;
+        const streamID = data.streamID;
+        const seq = data.seq;
+        const text = typeof data.text === "string" ? data.text : "";
+        const done = data.done === true;
+
+        await withLock(async () => {
+          const state = shared.inbound.get(streamID) ?? { lastSeq: -1 };
+          if (seq <= state.lastSeq) return; // duplicate or replayed
+          state.lastSeq = seq;
+          shared.inbound.set(streamID, state);
+          if (shared.inbound.size > 64) {
+            const oldest = shared.inbound.keys().next().value;
+            if (oldest !== undefined && oldest !== streamID)
+              shared.inbound.delete(oldest);
+          }
+
+          if (text) await writeRoute(sessionID, text);
+          if (done) {
+            shared.inbound.delete(streamID);
+            scheduleEndCore(sessionID);
+          }
+        });
         return {};
       },
       stop: async () => {
@@ -737,6 +858,7 @@ export default Plugin.define({
             shared.sessions.set(sessionID, INSTANCE);
             shared.canceled.delete(sessionID);
             shared.streamed.delete(sessionID);
+            shared.outbound.delete(sessionID);
             const termPid = getActiveNvimTermPid(getRuntimeDir());
             if (termPid > 0) {
               sessionToTermPid.set(sessionID, termPid);

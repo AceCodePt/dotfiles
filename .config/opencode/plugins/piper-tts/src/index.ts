@@ -23,6 +23,8 @@ const TTS_CONFIG = {
 const PRIMARY = "omarchy"; // tailscale host name
 const SSH_USER = "sagi"; // local user on the primary
 const SSH_TARGET = `${SSH_USER}@${PRIMARY}`;
+// Over ssh the login PATH may expose an old opencode; call the V2 binary directly.
+const PRIMARY_OPENCODE = "$HOME/.opencode/bin/opencode";
 
 function selfName(): string {
   try {
@@ -52,6 +54,23 @@ const SPEAK_PIPELINE = [
   "--output_raw",
 ].join(" ") +
   ` | pw-play --raw --rate ${TTS_CONFIG.sampleRate} --channels 1 --format s16 -`;
+
+// The server loads this plugin once per location, and every instance receives
+// every session event. Only the instance for the session's location, and only
+// the first one to see a given event, may act on it.
+const seenEvents: Set<string> = ((globalThis as any)[
+  Symbol.for("piper-tts.seen-events")
+] ??= new Set<string>());
+
+function claimEvent(id: string): boolean {
+  if (seenEvents.has(id)) return false;
+  seenEvents.add(id);
+  if (seenEvents.size > 256) {
+    const oldest = seenEvents.values().next().value;
+    if (oldest !== undefined) seenEvents.delete(oldest);
+  }
+  return true;
+}
 
 type Op = { pgid: number; started: number };
 
@@ -156,7 +175,7 @@ const PiperRpc = Rpc.define({
 });
 
 function callPrimary(method: string, input: unknown): Promise<void> {
-  const command = `opencode api POST /api/rpc/${RPC_ID}/${method} --data ${shq(
+  const command = `${PRIMARY_OPENCODE} api POST /api/rpc/${RPC_ID}/${method} --data ${shq(
     JSON.stringify({ input }),
   )}`;
 
@@ -382,6 +401,9 @@ export default Plugin.define({
 
           // When the turn finishes, verify BOTH Alacritty focus AND exact Neovim tab PID
           if (event.type === "session.execution.succeeded") {
+            // Several plugin instances receive the same event; speak once.
+            if (!claimEvent(event.id)) continue;
+
             const runtimeDir = getRuntimeDir();
             // hyprctl describes the primary's screen; skip it anywhere else.
             if (IS_PRIMARY && !isAlacrittyFocused(runtimeDir)) continue;

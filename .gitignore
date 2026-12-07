@@ -1,3 +1,4 @@
 */lazygit/state.yml
 .local/state/**
 .nvimlog
+node_modules

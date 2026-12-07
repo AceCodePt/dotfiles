@@ -176,20 +176,24 @@ type Shared = {
   lastSpoken: { text: string; at: number };
 };
 
-const shared: Shared = ((globalThis as any)[
-  Symbol.for("piper-tts.shared")
-] ??= {
-  active: null,
-  sessions: new Map(),
-  live: new Set(),
-  owners: new Map(),
-  streams: new Map(),
-  messages: new Map(),
-  streamed: new Set(),
-  canceled: new Set(),
-  seenEvents: new Set(),
-  lastSpoken: { text: "", at: 0 },
-} satisfies Shared);
+const shared: Shared = (() => {
+  const key = Symbol.for("piper-tts.shared");
+  const state = ((globalThis as any)[key] ??= {}) as Partial<Shared>;
+
+  // The object survives plugin reloads, so older shapes may be missing fields.
+  state.active ??= null;
+  state.sessions ??= new Map();
+  state.live ??= new Set();
+  state.owners ??= new Map();
+  state.streams ??= new Map();
+  state.messages ??= new Map();
+  state.streamed ??= new Set();
+  state.canceled ??= new Set();
+  state.seenEvents ??= new Set();
+  state.lastSpoken ??= { text: "", at: 0 };
+
+  return state as Shared;
+})();
 
 // Serializes every mutation of the speech pipe across plugin instances, so a
 // turn-end cannot close stdin between a flush and the write it belongs to.

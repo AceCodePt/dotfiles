@@ -2,3 +2,4 @@
 .local/state/**
 .nvimlog
 node_modules
+service.json

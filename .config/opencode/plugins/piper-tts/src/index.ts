@@ -708,10 +708,6 @@ function parentOf(pid: number): number {
   return Number(raw.slice(i + 2).split(" ")[1]) || 0;
 }
 
-function commOf(pid: number): string {
-  return readProc(`/proc/${pid}/comm`).trim();
-}
-
 function childPids(pid: number): number[] {
   const raw = readProc(`/proc/${pid}/task/${pid}/children`).trim();
   return raw ? raw.split(/\s+/).map(Number).filter((n) => n > 0) : [];

@@ -1,0 +1,3 @@
+# Local dependency tree, not dotfiles. Without this, stow would try to mirror
+# it (and abort on the absolute symlink inside node_modules/@types).
+--ignore=node_modules

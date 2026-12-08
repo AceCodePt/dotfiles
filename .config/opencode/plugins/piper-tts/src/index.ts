@@ -1,5 +1,5 @@
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { Plugin } from "@opencode/plugin";
 import { Rpc } from "@opencode/plugin/rpc";
@@ -644,21 +644,12 @@ function getRuntimeDir(): string {
   );
 }
 
-function findNvimSockets(runtimeDir: string): string[] {
-  const found: string[] = [];
-  for (const dir of [runtimeDir, `${runtimeDir}/nvim`]) {
-    try {
-      for (const f of readdirSync(dir)) {
-        if (f.startsWith("nvim.")) {
-          found.push(`${dir}/${f}`);
-        }
-      }
-    } catch {}
-  }
-  return found;
-}
-
-type ActiveWindow = { address?: string; class?: string; tags?: string[] };
+type ActiveWindow = {
+  address?: string;
+  class?: string;
+  tags?: string[];
+  pid?: number;
+};
 
 function activeWindow(runtimeDir: string): ActiveWindow | null {
   try {
@@ -692,6 +683,234 @@ function isTerminalWindow(win: ActiveWindow | null): boolean {
           (t) => typeof t === "string" && t.startsWith("terminal"),
         )))
   );
+}
+
+// ============================================================================
+// Identity: where this plugin lives on the desktop
+//
+// The plugin cannot see the terminal that hosts it, but it can compute a static
+// home once: the tmux pane it was launched in, or the process tree it belongs
+// to. Every focus check then compares that home against what is focused now, so
+// nothing has to be captured when a prompt is sent.
+// ============================================================================
+function readProc(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function parentOf(pid: number): number {
+  const raw = readProc(`/proc/${pid}/stat`);
+  const i = raw.lastIndexOf(")");
+  if (i < 0) return 0;
+  return Number(raw.slice(i + 2).split(" ")[1]) || 0;
+}
+
+function commOf(pid: number): string {
+  return readProc(`/proc/${pid}/comm`).trim();
+}
+
+function childPids(pid: number): number[] {
+  const raw = readProc(`/proc/${pid}/task/${pid}/children`).trim();
+  return raw ? raw.split(/\s+/).map(Number).filter((n) => n > 0) : [];
+}
+
+/** This process and every ancestor, nearest first. */
+function ancestorsOf(pid: number): number[] {
+  const out: number[] = [];
+  const seen = new Set<number>();
+  let cur = pid;
+  while (cur > 1 && !seen.has(cur)) {
+    seen.add(cur);
+    out.push(cur);
+    cur = parentOf(cur);
+  }
+  return out;
+}
+
+function descendantsOf(pid: number, maxDepth = 5): number[] {
+  const out: number[] = [];
+  let frontier = [pid];
+  for (let depth = 0; depth < maxDepth && frontier.length; depth += 1) {
+    const next: number[] = [];
+    for (const parent of frontier) {
+      for (const child of childPids(parent)) {
+        if (out.includes(child)) continue;
+        out.push(child);
+        next.push(child);
+      }
+    }
+    frontier = next;
+  }
+  return out;
+}
+
+const SELF_TREE = ancestorsOf(process.pid);
+const SELF_ANCESTORS = new Set(SELF_TREE);
+
+/** tmux socket path out of "$TMUX" ("/tmp/tmux-1000/default,7559,0"). */
+function tmuxSocketPath(): string {
+  const raw = process.env.TMUX ?? "";
+  const last = raw.lastIndexOf(",");
+  if (last < 0) return raw;
+  const prev = raw.lastIndexOf(",", last - 1);
+  return prev > 0 ? raw.slice(0, prev) : raw;
+}
+
+const TMUX_SOCKET = tmuxSocketPath();
+
+/**
+ * The pane this plugin was started in. Fixed for the process lifetime, which is
+ * what makes the gate stateless: no prompt-time anchor is needed.
+ */
+/** tmux env without the variables that override target resolution. */
+function tmuxEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.TMUX;
+  delete env.TMUX_PANE;
+  return env;
+}
+
+const HOME_PANE = (() => {
+  const pane = (process.env.TMUX_PANE ?? "").trim();
+  if (!pane || !TMUX_SOCKET) return "";
+  try {
+    const raw = execFileSync(
+      "tmux",
+      ["-S", TMUX_SOCKET, "display-message", "-p", "-t", pane, "#{pane_id}"],
+      { encoding: "utf8", timeout: 500, env: tmuxEnv() },
+    ).trim();
+    return raw || "";
+  } catch {
+    return "";
+  }
+})();
+
+/** True when some ancestor of this process owns a pty (a terminal hosts us). */
+const HOSTED_BY_TERMINAL = SELF_TREE.some((pid) => {
+  try {
+    return readlinkSync(`/proc/${pid}/fd/0`).startsWith("/dev/pts/");
+  } catch {
+    return false;
+  }
+});
+
+function tmuxClients(): { pid: number; tty: string; session: string }[] {
+  try {
+    return execFileSync(
+      "tmux",
+      [
+        "-S",
+        TMUX_SOCKET,
+        "list-clients",
+        "-F",
+        "#{client_pid}<<>>#{client_tty}<<>>#{client_session}",
+      ],
+      { encoding: "utf8", timeout: 500, env: tmuxEnv() },
+    )
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => {
+        const [pid, tty, session] = line.trim().split("<<>>");
+        return { pid: Number(pid), tty, session };
+      })
+      .filter((client) => client.pid > 0 && !!client.tty && !!client.session);
+  } catch {
+    return [];
+  }
+}
+
+/** The pane a window is currently displaying, or null if it shows no client. */
+function focusedPane(win: ActiveWindow): string | null {
+  if (!TMUX_SOCKET || !win.pid) return null;
+  const tree = new Set([win.pid, ...descendantsOf(win.pid)]);
+  const client = tmuxClients().find((c) => tree.has(c.pid));
+  if (!client) return null;
+  try {
+    // Target the session, not the client: TMUX_PANE in the environment would
+    // otherwise override the client and answer with the wrong pane.
+    return (
+      execFileSync(
+        "tmux",
+        [
+          "-S",
+          TMUX_SOCKET,
+          "display-message",
+          "-p",
+          "-t",
+          client.session,
+          "#{pane_id}",
+        ],
+        { encoding: "utf8", timeout: 500, env: tmuxEnv() },
+      ).trim() || null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function findNvimSockets(runtimeDir: string): string[] {
+  const found: string[] = [];
+  for (const dir of [runtimeDir, `${runtimeDir}/nvim`]) {
+    try {
+      for (const file of readdirSync(dir)) {
+        if (file.startsWith("nvim.")) found.push(`${dir}/${file}`);
+      }
+    } catch {}
+  }
+  return found;
+}
+
+/**
+ * The terminal_job_pid of the buffer Neovim is showing right now, or 0 when it
+ * is not on a terminal buffer. This has to be read at prompt time: one server
+ * can serve several TUIs, so the server's own process tree does not say which
+ * buffer the user is looking at.
+ */
+function getActiveNvimTermPid(runtimeDir: string): number {
+  const sockets = process.env.NVIM
+    ? [process.env.NVIM]
+    : findNvimSockets(runtimeDir);
+  for (const socket of sockets) {
+    try {
+      const raw = execFileSync(
+        "nvim",
+        [
+          "--server",
+          socket,
+          "--remote-expr",
+          "getbufvar(bufnr('%'), 'terminal_job_pid')",
+        ],
+        { encoding: "utf8", timeout: 300 },
+      ).trim();
+      const pid = Number(raw);
+      if (pid > 0) return pid;
+    } catch {}
+  }
+  return 0;
+}
+
+/** Is the terminal hosting this plugin the one on screen right now? */
+function homeVisible(runtimeDir: string): boolean {
+  const win = activeWindow(runtimeDir);
+  if (!isTerminalWindow(win)) return false;
+
+  if (HOME_PANE) {
+    // Under tmux: the focused window must show our pane. Covers switching tmux
+    // windows or sessions inside the same terminal window.
+    if (focusedPane(win as ActiveWindow) !== HOME_PANE) return false;
+  } else if (!HOSTED_BY_TERMINAL) {
+    // Detached server: no terminal to compare against, so only require that
+    // some terminal is focused (the old, looser rule).
+    return true;
+  } else if (win?.pid && !SELF_ANCESTORS.has(win.pid)) {
+    // No tmux: the focused window must be the one whose process tree we are in.
+    return false;
+  }
+
+  return true;
 }
 
 async function* voxtype() {
@@ -733,34 +952,6 @@ async function* voxtype() {
   proc.kill();
 }
 
-/**
- * Returns the unique terminal_job_pid of the currently active Neovim 0.12 tab,
- * or 0 if not in Neovim / not on a terminal buffer.
- */
-function getActiveNvimTermPid(runtimeDir: string): number {
-  const sockets = process.env.NVIM
-    ? [process.env.NVIM]
-    : findNvimSockets(runtimeDir);
-
-  for (const sock of sockets) {
-    try {
-      const raw = execFileSync(
-        "nvim",
-        [
-          "--server",
-          sock,
-          "--remote-expr",
-          "getbufvar(bufnr('%'), 'terminal_job_pid')",
-        ],
-        { encoding: "utf8", timeout: 300 },
-      ).trim();
-      const pid = Number(raw);
-      if (pid > 0) return pid;
-    } catch {}
-  }
-  return 0;
-}
-
 async function getLastText(context: any, sessionID: string): Promise<string> {
   const messages = await context.session.context({ sessionID });
   const lastMessage = messages
@@ -786,23 +977,15 @@ export default Plugin.define({
 
     function eligible(sessionID: string): boolean {
       // hyprctl describes the primary's screen; skip it anywhere else.
-      if (IS_PRIMARY) {
-        const win = activeWindow(runtimeDir);
-        if (!isTerminalWindow(win)) return false;
+      if (!IS_PRIMARY) return true;
+      if (!homeVisible(runtimeDir)) { return false; }
 
-        // Only speak into the window that was focused when this turn started,
-        // not just any terminal (e.g. an ssh session to another machine).
-        const boundWindow = sessionToWindow.get(sessionID);
-        if (boundWindow && win?.address && win.address !== boundWindow) {
-          return false;
-        }
-      }
-
-      const boundTermPid = sessionToTermPid.get(sessionID);
-      if (boundTermPid) {
-        return getActiveNvimTermPid(runtimeDir) === boundTermPid;
-      }
-      return true;
+      // The pane check sees the terminal; only the bound nvim buffer tells us
+      // whether the tab that hosted the prompt is still the one on screen.
+      const boundJob = sessionToTermPid.get(sessionID);
+      if (!boundJob) { return true; }
+      const now = getActiveNvimTermPid(runtimeDir);
+      return now === boundJob;
     }
 
     function claimMessage(
@@ -913,10 +1096,9 @@ export default Plugin.define({
     });
 
     const ac = new AbortController();
-    // Maps each OpenCode sessionID -> unique Neovim tab terminal_job_pid
+    // Neovim buffer that hosted each session's prompt; one server can serve
+    // several TUIs, so this has to be captured rather than derived.
     const sessionToTermPid = new Map<string, number>();
-    // Maps each OpenCode sessionID -> Hyprland window that hosted the prompt
-    const sessionToWindow = new Map<string, string>();
 
     context.command.transform((input) => {
       input.add({
@@ -945,20 +1127,13 @@ export default Plugin.define({
           signal: ac.signal,
         })) {
           if (event.type === "session.execution.started") {
-            // Bind sessionID to the active Neovim tab's terminal_job_pid
             const sessionID = event.data.sessionID;
             shared.sessions.set(sessionID, INSTANCE);
             shared.canceled.delete(sessionID);
             shared.streamed.delete(sessionID);
             shared.outbound.delete(sessionID);
-            const termPid = getActiveNvimTermPid(getRuntimeDir());
-            if (termPid > 0) {
-              sessionToTermPid.set(sessionID, termPid);
-            }
-            if (IS_PRIMARY) {
-              const win = activeWindow(getRuntimeDir());
-              if (win?.address) sessionToWindow.set(sessionID, win.address);
-            }
+            const job = getActiveNvimTermPid(getRuntimeDir());
+            if (job > 0) sessionToTermPid.set(sessionID, job);
             continue;
           }
 
@@ -1003,7 +1178,6 @@ export default Plugin.define({
             shared.sessions.delete(sessionID);
             cleanupMessages(sessionID);
             sessionToTermPid.delete(sessionID);
-            sessionToWindow.delete(sessionID);
             continue;
           }
 
@@ -1022,7 +1196,6 @@ export default Plugin.define({
             shared.sessions.delete(sessionID);
             cleanupMessages(sessionID);
             sessionToTermPid.delete(sessionID);
-            sessionToWindow.delete(sessionID);
 
             if (wasStreaming) {
               await finishSpeech(sessionID).catch(() => {});

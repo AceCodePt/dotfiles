@@ -40,7 +40,9 @@ function selfName(): string {
   }
 }
 
-const IS_PRIMARY = selfName() === PRIMARY;
+// Sent with every chunk so the primary can tell local from remote callers.
+const SELF_NAME = selfName();
+const IS_PRIMARY = SELF_NAME === PRIMARY;
 // ============================================================================
 
 const SPEAK_PIPELINE =
@@ -429,6 +431,7 @@ async function sendChunk(
     seq: out.seq,
     text,
     done,
+    origin: SELF_NAME,
   });
   if (done) shared.outbound.delete(sessionID);
 }
@@ -532,6 +535,7 @@ const PiperRpc = Rpc.define({
           seq: { type: "integer" },
           text: { type: "string" },
           done: { type: "boolean" },
+          origin: { type: "string" },
         },
         required: ["sessionID", "streamID", "seq", "text"],
         additionalProperties: false,
@@ -843,6 +847,7 @@ export default Plugin.define({
           seq?: unknown;
           text?: unknown;
           done?: unknown;
+          origin?: unknown;
         };
         if (
           typeof data?.sessionID !== "string" ||
@@ -856,6 +861,7 @@ export default Plugin.define({
         const seq = data.seq;
         const text = typeof data.text === "string" ? data.text : "";
         const done = data.done === true;
+        const origin = typeof data.origin === "string" ? data.origin : "";
 
         await withLock(async () => {
           const isNewStream = !shared.inbound.has(streamID);
@@ -876,6 +882,18 @@ export default Plugin.define({
           if (shared.canceled.has(sessionID)) {
             if (done) shared.inbound.delete(streamID);
             return;
+          }
+
+          // A remote caller cannot see the primary's screen, so the focus gate
+          // has to run here. Check once per stream, at its first chunk: if no
+          // terminal is focused, cancel the whole turn and play nothing.
+          // Streams without an origin (older callers) are treated as remote.
+          if (isNewStream && IS_PRIMARY && origin !== PRIMARY) {
+            if (!isTerminalWindow(activeWindow(getRuntimeDir()))) {
+              shared.canceled.add(sessionID);
+              if (done) shared.inbound.delete(streamID);
+              return;
+            }
           }
 
           if (text) await writeRoute(sessionID, text);

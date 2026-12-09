@@ -1,5 +1,6 @@
 {
   "bar": {
+    "background": "opaque",
     "centerAnchor": "omarchy.clock",
     "layout": {
       "center": [
@@ -11,9 +12,9 @@
           "type": "qml"
         },
         {
-          "id": "omarchy.clock",
           "format": "dddd h:mm AP",
           "formatAlt": "d MMMM 'W'ww yyyy",
+          "id": "omarchy.clock",
           "verticalFormat": "HH\n—\nmm"
         },
         {
@@ -26,6 +27,8 @@
           "id": "omarchy.system-update"
         }
       ],
+      "centerBegin": [],
+      "centerEnd": [],
       "left": [
         {
           "id": "omarchy.menu"
@@ -58,8 +61,17 @@
         }
       ]
     },
-    "position": "top",
-    "transparent": false
+    "position": "top"
+  },
+  "dock": {
+    "pinned": [
+      "folio",
+      "omarchy-terminal",
+      "omarchy-agent",
+      "omawrite",
+      "Game Vibes"
+    ],
+    "visibility": "hidden"
   },
   "idle": {
     "lock": 300,

@@ -9,6 +9,11 @@ hl.unbind("SUPER + P")
 hl.unbind("SUPER + SHIFT + O")
 hl.unbind("SUPER + SHIFT + P")
 
+-- Omarchy binds SUPER+I / SUPER+SHIFT+I to fcitx input-language switching by
+-- default, which swapped layouts while switching workspaces. Drop those.
+hl.unbind("SUPER + I")
+hl.unbind("SUPER + SHIFT + I")
+
 o.bind("SUPER + Y", "Switch to workspace 1", hl.dsp.focus({ workspace = "1" }))
 o.bind("SUPER + U", "Switch to workspace 2", hl.dsp.focus({ workspace = "2" }))
 o.bind("SUPER + I", "Switch to workspace 3", hl.dsp.focus({ workspace = "3" }))

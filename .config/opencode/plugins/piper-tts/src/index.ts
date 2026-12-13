@@ -164,6 +164,7 @@ type Speech = {
   started: number;
   stdin: ChildProcess["stdin"];
   sessionID: string;
+  remote: boolean;
 };
 
 type Shared = {
@@ -181,6 +182,7 @@ type Shared = {
   outbound: Map<string, { streamID: string; seq: number }>;
   deferred: Map<string, string>;
   endTimers: Map<string, ReturnType<typeof setTimeout>>;
+  focusTimer: ReturnType<typeof setInterval> | null;
 };
 
 const shared: Shared = (() => {
@@ -202,6 +204,7 @@ const shared: Shared = (() => {
   state.outbound ??= new Map();
   state.deferred ??= new Map();
   state.endTimers ??= new Map();
+  state.focusTimer ??= null;
 
   return state as Shared;
 })();
@@ -298,7 +301,34 @@ async function cancelCore(sessionID: string): Promise<void> {
   }
 }
 
-async function openCore(sessionID: string): Promise<Speech | null> {
+/**
+ * The first chunk decides whether a remote turn may start, but the user can
+ * move to another window mid-reply. Watch focus while audio is playing and
+ * stop as soon as the desktop leaves the terminal.
+ */
+function ensureFocusWatch(): void {
+  if (!IS_PRIMARY || shared.focusTimer) return;
+  shared.focusTimer = setInterval(() => {
+    const speech = shared.active;
+    if (!speech) {
+      if (shared.focusTimer) {
+        clearInterval(shared.focusTimer);
+        shared.focusTimer = null;
+      }
+      return;
+    }
+    const runtime = getRuntimeDir();
+    const visible = speech.remote
+      ? isTerminalWindow(activeWindow(runtime))
+      : homeVisible(runtime);
+    if (!visible) {
+      shared.canceled.add(speech.sessionID);
+      void withLock(() => stopCore()).catch(() => {});
+    }
+  }, 400);
+}
+
+async function openCore(sessionID: string, remote = false): Promise<Speech | null> {
   await stopCore();
 
   const child = spawn("bash", ["-lc", SPEAK_PIPELINE], {
@@ -315,8 +345,10 @@ async function openCore(sessionID: string): Promise<Speech | null> {
     started: Date.now(),
     stdin: child.stdin,
     sessionID,
+    remote,
   };
   shared.active = speech;
+  ensureFocusWatch();
 
   child.on("exit", () => {
     if (shared.active?.pgid !== speech.pgid) return;
@@ -332,7 +364,7 @@ async function openCore(sessionID: string): Promise<Speech | null> {
       if (next.done) return;
       const [sessionID, text] = next.value;
       shared.deferred.delete(sessionID);
-      const following = await openCore(sessionID);
+      const following = await openCore(sessionID, speech.remote);
       if (!following) return;
       following.stdin?.write(text);
       scheduleEndCore(sessionID);
@@ -348,7 +380,7 @@ async function openCore(sessionID: string): Promise<Speech | null> {
   return speech;
 }
 
-async function writeCore(sessionID: string, text: string): Promise<void> {
+async function writeCore(sessionID: string, text: string, remote = false): Promise<void> {
   if (!text) return;
 
   cancelEnd(sessionID);
@@ -370,7 +402,7 @@ async function writeCore(sessionID: string, text: string): Promise<void> {
     return;
   }
 
-  const target = speech ?? (await openCore(sessionID));
+  const target = speech ?? (await openCore(sessionID, remote));
   if (!target) return;
 
   shared.streamed.add(sessionID);
@@ -436,10 +468,10 @@ async function sendChunk(
   if (done) shared.outbound.delete(sessionID);
 }
 
-async function writeRoute(sessionID: string, text: string): Promise<void> {
+async function writeRoute(sessionID: string, text: string, remote = false): Promise<void> {
   if (!text) return;
   shared.streamed.add(sessionID);
-  if (IS_PRIMARY) return writeCore(sessionID, text);
+  if (IS_PRIMARY) return writeCore(sessionID, text, remote);
   return sendChunk(sessionID, text);
 }
 
@@ -484,6 +516,10 @@ export async function speakText(text: string): Promise<void> {
   const cleaned = cleanForSpeech(text);
   if (!cleaned) return;
 
+  // One-shot speech (the /talk command and the fallback path) has no streaming
+  // gate of its own, so it must not start when the desktop is on another app.
+  if (!isTerminalWindow(activeWindow(getRuntimeDir()))) return;
+
   await withLock(async () => {
     const now = Date.now();
     if (cleaned === shared.lastSpoken.text && now - shared.lastSpoken.at < 1500)
@@ -491,7 +527,7 @@ export async function speakText(text: string): Promise<void> {
     shared.lastSpoken.text = cleaned;
     shared.lastSpoken.at = now;
 
-    const speech = await openCore("one-shot");
+    const speech = await openCore("one-shot", true);
     if (!speech) return;
     speech.stdin?.write(`${cleaned}\n`);
     speech.stdin?.end();
@@ -1064,9 +1100,11 @@ export default Plugin.define({
           }
 
           // A remote caller cannot see the primary's screen, so the focus gate
-          // has to run here. Check once per stream, at its first chunk: if no
-          // terminal is focused, cancel the whole turn and play nothing.
-          // Streams without an origin (older callers) are treated as remote.
+          // has to run here. Check at the first chunk so a turn that starts
+          // while another window is focused plays nothing; the focus watchdog
+          // keeps checking while audio plays so switching away mid-reply also
+          // stops it. Streams without an origin (older callers) are treated as
+          // remote.
           if (isNewStream && IS_PRIMARY && origin !== PRIMARY) {
             if (!isTerminalWindow(activeWindow(getRuntimeDir()))) {
               shared.canceled.add(sessionID);
@@ -1075,7 +1113,7 @@ export default Plugin.define({
             }
           }
 
-          if (text) await writeRoute(sessionID, text);
+          if (text) await writeRoute(sessionID, text, origin !== PRIMARY);
           if (done) {
             shared.inbound.delete(streamID);
             scheduleEndCore(sessionID);

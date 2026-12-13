@@ -29,11 +29,12 @@ o.bind("SUPER + SHIFT + P", "Move window to workspace 5", hl.dsp.window.move({ w
 
 -- Terminal opens Tmux (overrides the default SUPER+RETURN Terminal binding).
 hl.unbind("SUPER + RETURN")
-o.bind("SUPER + RETURN", "Tmux", "uwsm-app -- xdg-terminal-exec --dir=\"$(omarchy-cmd-terminal-cwd)\" tmux new -A -s dotfiles -c ~/dotfiles")
+o.bind("SUPER + RETURN", "Tmux",
+  "uwsm-app -- xdg-terminal-exec --dir=\"$(omarchy-cmd-terminal-cwd)\" tmux new -A -s dotfiles -c ~/dotfiles")
 
 -- Dictate: push-to-talk on SUPER+D.
-o.bind("SUPER + D", "Dictate", "voxtype record start")
-o.bind("SUPER + D", "Dictate", "voxtype record stop", { release = true })
+-- bind_hold takes (keys, press_description, press, release_description, release).
+o.bind_hold("SUPER + D", "Dictate", "omarchy-dictation start", "Stop dictation", "omarchy-dictation stop")
 
 -- Activity monitor.
 o.bind("SUPER + SHIFT + T", "Activity", "omarchy-launch-tui btop")

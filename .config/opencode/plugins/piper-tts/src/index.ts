@@ -62,12 +62,35 @@ function shq(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+/**
+ * Piper drops "|" without pausing, so table cells run together. Read a row as
+ * clauses separated by periods, and skip the |---|---| delimiter row.
+ */
+function fixTableRow(line: string): string {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|")) return line;
+  if (/^[\s:|-]+$/.test(trimmed) && trimmed.includes("-")) return "";
+
+  const spoken = trimmed
+    .replace(/\|/g, ". ")
+    .replace(/^\.\s*/, "")
+    .replace(/(\.\s*){2,}/g, ". ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return /[A-Za-z0-9]/.test(spoken) ? spoken : "";
+}
+
 function cleanForSpeech(raw: string): string {
   return raw
     .replace(/<(thinking|thought)>[\s\S]*?<\/\1>/gi, "")
     .replace(/```[\s\S]*?```/g, " Code block. ")
+    .split("\n")
+    .map(fixTableRow)
+    .join(" ")
     .replace(/[`*_#]/g, "")
     .replace(/\s+/g, " ")
+    .replace(/^\.\s*/, "")
     .trim();
 }
 
@@ -124,7 +147,9 @@ export class SpeechStream {
       const match = /[\n]|[.!?](?=\s)/.exec(this.text);
       if (match) {
         const end = match.index + match[0].length;
-        const line = this.text.slice(0, end).replace(/\s+/g, " ").trim();
+        const line = fixTableRow(
+          this.text.slice(0, end).replace(/\s+/g, " ").trim(),
+        );
         if (line) lines.push(line);
         this.text = this.text.slice(end);
         continue;
@@ -134,7 +159,9 @@ export class SpeechStream {
       if (this.text.length > 240) {
         const cut = this.text.lastIndexOf(" ", 240);
         if (cut > 0) {
-          const line = this.text.slice(0, cut).replace(/\s+/g, " ").trim();
+          const line = fixTableRow(
+            this.text.slice(0, cut).replace(/\s+/g, " ").trim(),
+          );
           if (line) lines.push(line);
           this.text = this.text.slice(cut + 1);
           continue;
@@ -145,7 +172,7 @@ export class SpeechStream {
     }
 
     if (final) {
-      const rest = this.text.replace(/\s+/g, " ").trim();
+      const rest = fixTableRow(this.text.replace(/\s+/g, " ").trim());
       if (rest) lines.push(rest);
       this.text = "";
     }

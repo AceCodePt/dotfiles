@@ -13,13 +13,14 @@ Item {
   property string moduleName: "dictation"
   property var settings: ({})
 
-  // Voxtype writes "idle", "recording" or "transcribing" here whenever its
-  // state changes. WatchedFile reads it synchronously and follows the file, so
-  // the icon appears the moment the daemon starts a take.
+  // Voxtype writes "idle", "recording", "streaming" or "transcribing" here
+  // whenever its state changes. WatchedFile reads it synchronously and follows
+  // the file, so the icon appears the moment the daemon starts a take.
   readonly property string voxtypeState: (stateFile.text || "").trim()
+  readonly property bool streaming: voxtypeState === "streaming"
   readonly property bool recording: voxtypeState === "recording"
   readonly property bool transcribing: voxtypeState === "transcribing"
-  readonly property bool dictating: recording || transcribing
+  readonly property bool dictating: recording || streaming || transcribing
 
   visible: dictating
   implicitWidth: button.implicitWidth
@@ -35,10 +36,14 @@ Item {
     anchors.fill: parent
     bar: root.bar
     text: "󰍬"
-    active: root.recording
+    active: root.recording || root.streaming
     useActiveColor: true
     dimmed: root.transcribing
-    tooltipText: root.recording ? "Recording — release to transcribe" : "Transcribing…"
+    tooltipText: root.streaming
+      ? "Streaming live — press Super+D to stop"
+      : root.recording
+        ? "Recording — press Super+D to stop"
+        : "Transcribing…"
     onPressed: function(b) {
       if (!root.bar) return
       root.bar.run(b === Qt.MiddleButton ? "voxtype record cancel" : "voxtype record stop")

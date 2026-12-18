@@ -12,7 +12,7 @@ const TTS_CONFIG = {
   modelPath:
     "/usr/share/piper-voices/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
   sampleRate: "22050",
-  lengthScale: "0.5",
+  lengthScale: "0.4",
   sentenceSilence: "0.1",
 } as const;
 // ============================================================================
@@ -196,6 +196,8 @@ type Speech = {
 
 type Shared = {
   active: Speech | null;
+  // True while Voxtype is recording, streaming or transcribing: keep Piper quiet.
+  dictationActive: boolean;
   sessions: Map<string, string>;
   live: Set<string>;
   owners: Map<string, { instance: string; speak: boolean }>;
@@ -218,6 +220,7 @@ const shared: Shared = (() => {
 
   // The object survives plugin reloads, so older shapes may be missing fields.
   state.active ??= null;
+  state.dictationActive ??= false;
   state.sessions ??= new Map();
   state.live ??= new Set();
   state.owners ??= new Map();
@@ -356,6 +359,7 @@ function ensureFocusWatch(): void {
 }
 
 async function openCore(sessionID: string, remote = false): Promise<Speech | null> {
+  if (shared.dictationActive) return null;
   await stopCore();
 
   const child = spawn("bash", ["-lc", SPEAK_PIPELINE], {
@@ -408,7 +412,7 @@ async function openCore(sessionID: string, remote = false): Promise<Speech | nul
 }
 
 async function writeCore(sessionID: string, text: string, remote = false): Promise<void> {
-  if (!text) return;
+  if (!text || shared.dictationActive) return;
 
   cancelEnd(sessionID);
 
@@ -496,7 +500,7 @@ async function sendChunk(
 }
 
 async function writeRoute(sessionID: string, text: string, remote = false): Promise<void> {
-  if (!text) return;
+  if (!text || shared.dictationActive) return;
   shared.streamed.add(sessionID);
   if (IS_PRIMARY) return writeCore(sessionID, text, remote);
   return sendChunk(sessionID, text);
@@ -540,6 +544,7 @@ async function flushSession(sessionID: string): Promise<void> {
  * no streaming text was seen).
  */
 export async function speakText(text: string): Promise<void> {
+  if (shared.dictationActive) return;
   const cleaned = cleanForSpeech(text);
   if (!cleaned) return;
 
@@ -972,13 +977,19 @@ function homeVisible(runtimeDir: string): boolean {
   return true;
 }
 
-async function* voxtype() {
+function isDictationState(state: unknown): boolean {
+  return state === "recording" || state === "streaming" || state === "transcribing";
+}
+
+async function* voxtype(signal: AbortSignal) {
   const proc = Bun.spawn(
     ["voxtype", "status", "--follow", "--format", "json"],
     {
       stdout: "pipe",
     },
   );
+  const onAbort = () => proc.kill();
+  signal.addEventListener("abort", onAbort, { once: true });
 
   let lastState = "";
 
@@ -986,29 +997,36 @@ async function* voxtype() {
   const decoder = new TextDecoder();
   let buffer = "";
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
 
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
 
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      try {
-        const status = JSON.parse(line); // { text, alt, class, tooltip }
-        if (status.alt === "recording" && lastState !== "recording") {
-          yield;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const status = JSON.parse(line); // { text, alt, class, tooltip }
+          // Streaming dictation reports "streaming" instead of "recording".
+          const active = isDictationState(status.alt);
+          const wasActive = isDictationState(lastState);
+          shared.dictationActive = active;
+          if (active && !wasActive) {
+            yield;
+          }
+          lastState = status.alt;
+        } catch {
+          // Ignore malformed lines
         }
-        lastState = status.alt;
-      } catch {
-        // Ignore malformed lines
       }
     }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    proc.kill();
   }
-
-  proc.kill();
 }
 
 async function getLastText(context: any, sessionID: string): Promise<string> {
@@ -1280,7 +1298,7 @@ export default Plugin.define({
 
     void (async () => {
       try {
-        for await (const _ of voxtype()) {
+        for await (const _ of voxtype(ac.signal)) {
           // Dictation starts: halt the rest of every streamed reply, not just
           // the audio that happens to be playing right now.
           const sessions = new Set(shared.streamed);

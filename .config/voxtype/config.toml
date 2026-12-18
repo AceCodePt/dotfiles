@@ -66,10 +66,18 @@ translate = false
 model = "parakeet-unified-en-0.6b"
 # Cache-aware streaming: text appears live for any recording length.
 streaming = true
-# Valid frame-aligned context for parakeet-unified-en-0.6b.
-streaming_chunk_secs = 0.32
-streaming_left_context_secs = 5.6
-streaming_right_context_secs = 0.32
+# CPU-friendly frame-aligned context for parakeet-unified-en-0.6b.
+# 0.32s chunks with 5.6s left context cannot keep up on CPU and back up
+# until streaming recovery kicks in after stop.
+threads = 6
+streaming_chunk_secs = 0.56
+streaming_left_context_secs = 3.04
+streaming_right_context_secs = 0.56
+
+# Recover with batch transcription quickly if a streaming session ever stalls.
+[streaming_recovery]
+enabled = true
+stop_timeout_secs = 10
 
 [output]
 # Primary output mode: "type" or "clipboard"

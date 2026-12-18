@@ -10,6 +10,9 @@
 # Required for `voxtype record toggle` and `voxtype status` commands.
 state_file = "auto"
 
+# Use Parakeet's cache-aware streaming (Whisper's sliding window stalls ~29s).
+engine = "parakeet"
+
 [hotkey]
 # Hotkey is configured in Hyprland. Default is Super + Ctrl + X
 enabled = false
@@ -53,14 +56,20 @@ model = "tiny.en"
 # See: https://github.com/openai/whisper#available-models-and-languages
 language = "en"
 
-# Stream transcribed text incrementally at the cursor while speaking.
-streaming = true
-
 # Translate non-English speech to English
 translate = false
 
 # Number of CPU threads for inference (omit for auto-detection)
 # threads = 4
+
+[parakeet]
+model = "parakeet-unified-en-0.6b"
+# Cache-aware streaming: text appears live for any recording length.
+streaming = true
+# Valid frame-aligned context for parakeet-unified-en-0.6b.
+streaming_chunk_secs = 0.32
+streaming_left_context_secs = 5.6
+streaming_right_context_secs = 0.32
 
 [output]
 # Primary output mode: "type" or "clipboard"

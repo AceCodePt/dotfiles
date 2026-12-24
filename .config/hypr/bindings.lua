@@ -52,5 +52,5 @@ o.bind("SUPER + F2", "Higher Brightness", "brightnessctl set 1%+")
 hl.bind("F7", hl.dsp.pass({ window = "class:^(com.obsproject.Studio)$" }))
 hl.bind("F8", hl.dsp.pass({ window = "class:^(com.obsproject.Studio)$" }))
 
--- Pin window.
-o.bind("SUPER + CTRL + P", "Pin", "pin")
+-- Window pinning (replaces the default SUPER+CTRL+P Power menu).
+o.rebind("SUPER + CTRL + P", "Pin window", hl.dsp.window.pin())

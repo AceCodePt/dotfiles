@@ -1,6 +1,6 @@
 {
   "bar": {
-    "background": "glassy",
+    "background": "opaque",
     "centerAnchor": "omarchy.clock",
     "layout": {
       "center": [
@@ -100,7 +100,7 @@
       "omarchy-agent",
       "omawrite"
     ],
-    "visibility": "hidden"
+    "visibility": "off"
   },
   "idle": {
     "lock": 300,

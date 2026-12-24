@@ -1,6 +1,6 @@
 {
   "bar": {
-    "background": "none",
+    "background": "glassy",
     "centerAnchor": "omarchy.clock",
     "layout": {
       "center": [
@@ -95,10 +95,10 @@
   "dock": {
     "pinned": [
       "folio",
+      "Game Vibes",
       "omarchy-terminal",
       "omarchy-agent",
-      "omawrite",
-      "Game Vibes"
+      "omawrite"
     ],
     "visibility": "hidden"
   },

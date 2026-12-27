@@ -3,9 +3,9 @@ import Quickshell
 import qs.Commons
 import qs.Ui
 
-// A Voxtype dictation indicator: a microphone while the daemon records or
-// transcribes, and nothing at all otherwise. This is the bar equivalent of the
-// floating Voxtype OSD, which is disabled in ~/.config/voxtype/config.toml.
+// A Voxtype dictation indicator: a microphone while the daemon records,
+// streams or transcribes, and nothing at all otherwise. This is the bar
+// equivalent of the floating Voxtype OSD, disabled in the Voxtype config.
 Item {
   id: root
 
@@ -13,9 +13,7 @@ Item {
   property string moduleName: "dictation"
   property var settings: ({})
 
-  // Voxtype writes "idle", "recording", "streaming" or "transcribing" here
-  // whenever its state changes. WatchedFile reads it synchronously and follows
-  // the file, so the icon appears the moment the daemon starts a take.
+  // Voxtype writes "idle", "recording", "streaming" or "transcribing" here.
   readonly property string voxtypeState: (stateFile.text || "").trim()
   readonly property bool streaming: voxtypeState === "streaming"
   readonly property bool recording: voxtypeState === "recording"
@@ -29,6 +27,15 @@ Item {
   WatchedFile {
     id: stateFile
     path: (Quickshell.env("XDG_RUNTIME_DIR") || "") + "/voxtype/state"
+  }
+
+  // Voxtype creates its state file only on the first state change, and removes
+  // it when the service stops. Re-read the file so a fresh one is noticed.
+  Timer {
+    interval: 300
+    running: true
+    repeat: true
+    onTriggered: stateFile.reread()
   }
 
   BarIconButton {

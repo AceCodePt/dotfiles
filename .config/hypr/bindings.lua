@@ -33,9 +33,10 @@ o.bind("SUPER + RETURN", "Tmux",
   "uwsm-app -- xdg-terminal-exec --dir=\"$(omarchy-cmd-terminal-cwd)\" tmux new -A -s dotfiles -c ~/dotfiles")
 
 -- Dictate: press SUPER+D to start, press again to stop.
+-- Rebind to replace Omarchy's default SUPER+D (Omavoice assistant) binding.
 -- Toggle activation is required for Voxtype streaming: typing while a
 -- physical push-to-talk key is held breaks libinput's held-key tracking.
-o.bind("SUPER + D", "Dictate", "omarchy-dictation toggle")
+o.rebind("SUPER + D", "Dictate", "omarchy-dictation toggle")
 
 -- Activity monitor.
 o.bind("SUPER + SHIFT + T", "Activity", "omarchy-launch-tui btop")

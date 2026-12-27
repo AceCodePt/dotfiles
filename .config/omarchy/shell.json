@@ -9,7 +9,8 @@
         },
         {
           "id": "dictation",
-          "type": "qml"
+          "type": "qml",
+          "source": "~/dotfiles/.config/omarchy/bar/custom/dictation.qml"
         },
         {
           "format": "dddd h:mm AP",

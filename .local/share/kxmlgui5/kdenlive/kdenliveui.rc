@@ -1,6 +1,6 @@
 <?xml version='1.0'?>
 <!DOCTYPE kpartgui SYSTEM 'kpartgui.dtd'>
-<kpartgui name="kdenlive" translationDomain="kdenlive" version="255">
+<kpartgui name="kdenlive" translationDomain="kdenlive" version="256">
  <MenuBar>
   <Menu name="file">
    <Action name="file_new"/>
@@ -284,6 +284,9 @@
    <Action name="monitor_zoomin"/>
    <Action name="monitor_zoomout"/>
    <Action name="monitor_zoomreset"/>
+   <Action name="monitor_time_zoomin"/>
+   <Action name="monitor_time_zoomout"/>
+   <Action name="monitor_time_zoomreset"/>
    <Menu icon="help-hint" name="monitor_config_overlay">
     <text>Current Monitor Overlay</text>
     <Action name="monitor_overlay"/>

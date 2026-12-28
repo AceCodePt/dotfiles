@@ -107,9 +107,9 @@ seek_zone_end = '}'
 mark_in = 'I'
 mark_out = 'O'
 add_clip_marker = 'm'
-monitor_zoomin = 'Ctrl++'
-monitor_zoomout = 'Ctrl+-'
-monitor_zoomreset = 'Ctrl+0'
+monitor_time_zoomin = 'Ctrl++'
+monitor_time_zoomout = 'Ctrl+-'
+monitor_time_zoomreset = 'Ctrl+0'
 
 # Project monitor: review the timeline and its markers/zone.
 [contexts.projectmonitor]
@@ -124,9 +124,9 @@ monitor_seek_guide_forward = '}'
 mark_in = 'I'
 mark_out = 'O'
 add_sequence_marker = 'm'
-monitor_zoomin = 'Ctrl++'
-monitor_zoomout = 'Ctrl+-'
-monitor_zoomreset = 'Ctrl+0'
+monitor_time_zoomin = 'Ctrl++'
+monitor_time_zoomout = 'Ctrl+-'
+monitor_time_zoomreset = 'Ctrl+0'
 
 # Project bin: find, add, inspect, and remove media.
 [contexts.project_bin]

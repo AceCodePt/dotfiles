@@ -1,0 +1,13 @@
+# Context-specific Kdenlive shortcut overrides (TOML).
+#
+# Context IDs become nested tables below [contexts].
+# An action value can be:
+#   "X"               override with a shortcut
+#   ["Ctrl+K", "Y"]   override with multiple alternatives
+#   "none"            disable the action in this context
+# Unlisted actions inherit their global shortcut.
+#
+# Examples:
+# [contexts.timeline]
+# delete_selected_item = "X"
+# monitor_play = "none"

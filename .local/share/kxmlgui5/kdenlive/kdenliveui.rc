@@ -1,6 +1,6 @@
 <?xml version='1.0'?>
 <!DOCTYPE kpartgui SYSTEM 'kpartgui.dtd'>
-<kpartgui name="kdenlive" translationDomain="kdenlive" version="253">
+<kpartgui name="kdenlive" translationDomain="kdenlive" version="254">
  <MenuBar>
   <Menu name="file">
    <Action name="file_new"/>
@@ -280,6 +280,7 @@
    <Action name="monitor_multitrack"/>
    <Action name="monitor_zoomin"/>
    <Action name="monitor_zoomout"/>
+   <Action name="monitor_zoomreset"/>
    <Menu icon="help-hint" name="monitor_config_overlay">
     <text>Current Monitor Overlay</text>
     <Action name="monitor_overlay"/>
@@ -344,6 +345,7 @@
    <Action name="manage_cache"/>
    <Action name="run_wizard"/>
    <Action name="reset_config"/>
+   <Action name="options_configure_context_shortcuts"/>
    <Separator/>
    <Action name="themes_menu"/>
    <Action name="styles_menu"/>
@@ -352,6 +354,10 @@
    <Action name="copy_debuginfo"/>
   </Menu>
  </MenuBar>
+ <ToolBar name="extraToolBar">
+  <text>Extra Toolbar</text>
+  <Action name="project_render_button"/>
+ </ToolBar>
  <ToolBar fullWidth="true" name="timelineToolBar" newline="true" noMerge="1" position="bottom">
   <text>Timeline Toolbar</text>
   <Action name="timeline_settings"/>
@@ -379,39 +385,35 @@
   <Action name="audiomixer_button"/>
   <Action name="subtitle_tool"/>
  </ToolBar>
- <ToolBar name="extraToolBar">
-  <text>Extra Toolbar</text>
-  <Action name="project_render_button"/>
- </ToolBar>
  <!-- keep this for compatibility with Kdenlive < 25.08.3 -->
  <Menu name="marker_menu"/>
  <ActionProperties>
-  <Action name="open_kcommand_bar" shortcut=":"/>
+  <Action name="audio_record" shortcut=""/>
+  <Action name="cut_timeline_clip" shortcut="S"/>
+  <Action name="delete_selected_item" shortcut="D"/>
+  <Action name="edit_cut" shortcut="Ctrl+X"/>
+  <Action name="edit_redo" shortcut="R"/>
+  <Action name="edit_undo" shortcut="U"/>
+  <Action name="file_new" shortcut="Ctrl+N"/>
+  <Action name="file_open" shortcut="Ctrl+O"/>
+  <Action name="file_save" shortcut="Ctrl+S"/>
+  <Action name="file_save_as" shortcut="Ctrl+Shift+S"/>
+  <Action name="mix_clip" shortcut=""/>
   <Action name="monitor_seek_backward" shortcut=""/>
   <Action name="monitor_seek_backward-one-frame" shortcut="H"/>
   <Action name="monitor_seek_backward-one-second" shortcut="Shift+H"/>
   <Action name="monitor_seek_forward" shortcut=""/>
   <Action name="monitor_seek_forward-one-frame" shortcut="L"/>
   <Action name="monitor_seek_forward-one-second" shortcut="Shift+L"/>
-  <Action name="switch_track_disabled" shortcut=""/>
-  <Action name="switch_track_lock" shortcut=""/>
-  <Action name="file_new" shortcut="Ctrl+N"/>
-  <Action name="file_open" shortcut="Ctrl+O"/>
-  <Action name="file_save" shortcut="Ctrl+S"/>
-  <Action name="file_save_as" shortcut="Ctrl+Shift+S"/>
-  <Action name="view_zoom_in" shortcut="Ctrl++"/>
-  <Action name="view_zoom_out" shortcut="Ctrl+-"/>
-  <Action name="audio_record" shortcut=""/>
-  <Action name="mix_clip" shortcut=""/>
-  <Action name="edit_undo" shortcut="U"/>
-  <Action name="edit_redo" shortcut="R"/>
-  <Action name="edit_cut" shortcut="Ctrl+X"/>
-  <Action name="delete_selected_item" shortcut="D"/>
+  <Action name="open_kcommand_bar" shortcut=":"/>
+  <Action name="options_configure_keybinding" shortcut="Ctrl+Shift+P"/>
   <Action name="project_bin" shortcut="E"/>
-  <Action name="cut_timeline_clip" shortcut="S"/>
   <Action name="resize_timeline_clip_end" shortcut="W"/>
   <Action name="resize_timeline_clip_start" shortcut="Q"/>
   <Action name="select_tool" shortcut=""/>
-  <Action name="options_configure_keybinding" shortcut="Ctrl+Shift+P"/>
+  <Action name="switch_track_disabled" shortcut=""/>
+  <Action name="switch_track_lock" shortcut=""/>
+  <Action name="view_zoom_in" shortcut="Ctrl++"/>
+  <Action name="view_zoom_out" shortcut="Ctrl+-"/>
  </ActionProperties>
 </kpartgui>

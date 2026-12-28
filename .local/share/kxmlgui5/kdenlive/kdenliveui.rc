@@ -387,8 +387,10 @@
  <Menu name="marker_menu"/>
  <ActionProperties>
   <Action name="open_kcommand_bar" shortcut=":"/>
+  <Action name="monitor_seek_backward" shortcut=""/>
   <Action name="monitor_seek_backward-one-frame" shortcut="H"/>
   <Action name="monitor_seek_backward-one-second" shortcut="Shift+H"/>
+  <Action name="monitor_seek_forward" shortcut=""/>
   <Action name="monitor_seek_forward-one-frame" shortcut="L"/>
   <Action name="monitor_seek_forward-one-second" shortcut="Shift+L"/>
   <Action name="file_new" shortcut="Ctrl+N"/>

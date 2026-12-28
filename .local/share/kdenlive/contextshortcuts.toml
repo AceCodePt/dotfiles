@@ -1,13 +1,99 @@
-# Context-specific Kdenlive shortcut overrides (TOML).
-#
-# Context IDs become nested tables below [contexts].
-# An action value can be:
-#   "X"               override with a shortcut
-#   ["Ctrl+K", "Y"]   override with multiple alternatives
-#   "none"            disable the action in this context
-# Unlisted actions inherit their global shortcut.
-#
-# Examples:
-# [contexts.timeline]
-# delete_selected_item = "X"
-# monitor_play = "none"
+# Context-specific Kdenlive shortcut overrides.
+# Action values are shortcut strings, an array of shortcut strings, or "none".
+# Unset actions inherit their global shortcut.
+
+# Timeline: edit, navigate, and trim the sequence.
+[contexts.timeline]
+# Movement
+monitor_seek_backward-one-frame = 'H'
+monitor_seek_forward-one-frame = 'L'
+monitor_seek_backward-one-second = 'Shift+H'
+monitor_seek_forward-one-second = 'Shift+L'
+monitor_seek_snap_backward = 'Alt+H'
+monitor_seek_snap_forward = 'Alt+L'
+monitor_seek_guide_backward = '{'
+monitor_seek_guide_forward = '}'
+# Modification
+cut_timeline_clip = 'S'
+resize_timeline_clip_start = 'Q'
+resize_timeline_clip_end = 'W'
+delete_timeline_selection = 'D'
+add_sequence_marker = 'm'
+edit_copy = 'Y'
+edit_paste = 'P'
+razor_tool = 'X'
+spacer_tool = 'M'
+mark_in = 'I'
+mark_out = 'O'
+seek_zone_start = 'Shift+I'
+seek_zone_end = 'Shift+O'
+# View
+view_zoom_in = 'Ctrl++'
+view_zoom_out = 'Ctrl+-'
+zoom_fit = 'Ctrl+0'
+
+# Timeline actions that only make sense with a selection.
+[contexts.timeline.selection]
+extract_clip = 'Shift+D'
+
+# Timeline actions that only make sense with a defined zone.
+[contexts.timeline.zone]
+remove_extract = 'Shift+X'
+remove_lift = 'Z'
+
+# Clip monitor: inspect and mark the source clip.
+[contexts.clipmonitor]
+monitor_seek_backward-one-frame = 'H'
+monitor_seek_forward-one-frame = 'L'
+monitor_seek_backward-one-second = 'Shift+H'
+monitor_seek_forward-one-second = 'Shift+L'
+seek_clip_start = 'Alt+H'
+seek_clip_end = 'Alt+L'
+seek_zone_start = '{'
+seek_zone_end = '}'
+mark_in = 'I'
+mark_out = 'O'
+add_clip_marker = 'm'
+monitor_zoomin = 'Ctrl++'
+monitor_zoomout = 'Ctrl+-'
+monitor_zoomreset = 'Ctrl+0'
+
+# Project monitor: review the timeline and its markers/zone.
+[contexts.projectmonitor]
+monitor_seek_backward-one-frame = 'H'
+monitor_seek_forward-one-frame = 'L'
+monitor_seek_backward-one-second = 'Shift+H'
+monitor_seek_forward-one-second = 'Shift+L'
+seek_zone_start = 'Alt+H'
+seek_zone_end = 'Alt+L'
+monitor_seek_guide_backward = '{'
+monitor_seek_guide_forward = '}'
+mark_in = 'I'
+mark_out = 'O'
+add_sequence_marker = 'm'
+monitor_zoomin = 'Ctrl++'
+monitor_zoomout = 'Ctrl+-'
+monitor_zoomreset = 'Ctrl+0'
+
+# Project bin: find, add, inspect, and remove media.
+[contexts.project_bin]
+close_focused_floating_pane = 'Q'
+search_bin = '/'
+add_clip = 'a'
+create_folder = 'c'
+delete_clip = 'D'
+reload_clip = 'r'
+
+# Markers pane: keep marker navigation/editing consistent when the pane is open.
+[contexts.markers]
+monitor_seek_guide_backward = '{'
+monitor_seek_guide_forward = '}'
+add_sequence_marker = 'm'
+delete_selected_item = 'D'
+
+# Effect stack: edit effects and their keyframes.
+[contexts.effect_stack]
+keyframe_add = 'k'
+keyframe_previous = 'H'
+keyframe_next = 'L'
+delete_selected_item = 'D'

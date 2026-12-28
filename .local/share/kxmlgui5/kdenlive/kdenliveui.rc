@@ -391,32 +391,53 @@
  <!-- keep this for compatibility with Kdenlive < 25.08.3 -->
  <Menu name="marker_menu"/>
  <ActionProperties>
-  <Action name="audio_record" shortcut=""/>
-  <Action name="cut_timeline_clip" shortcut="S"/>
-  <Action name="delete_selected_item" shortcut="D"/>
-  <Action name="edit_cut" shortcut="Ctrl+X"/>
-  <Action name="edit_redo" shortcut="R"/>
+  <!-- Global workspace controls -->
+  <Action name="project_bin" shortcut="E"/>
+  <Action name="effect_stack" shortcut="Alt+E"/>
+  <Action name="markers" shortcut="Alt+M"/>
+  <Action name="sequence_previous" shortcut="Alt+J"/>
+  <Action name="sequence_next" shortcut="Alt+K"/>
   <Action name="edit_undo" shortcut="U"/>
-  <Action name="file_new" shortcut="Ctrl+N"/>
-  <Action name="file_open" shortcut="Ctrl+O"/>
-  <Action name="file_save" shortcut="Ctrl+S"/>
-  <Action name="file_save_as" shortcut="Ctrl+Shift+S"/>
-  <Action name="mix_clip" shortcut=""/>
-  <Action name="monitor_seek_backward" shortcut=""/>
-  <Action name="monitor_seek_backward-one-frame" shortcut="H"/>
-  <Action name="monitor_seek_backward-one-second" shortcut="Shift+H"/>
-  <Action name="monitor_seek_forward" shortcut=""/>
-  <Action name="monitor_seek_forward-one-frame" shortcut="L"/>
-  <Action name="monitor_seek_forward-one-second" shortcut="Shift+L"/>
+  <Action name="edit_redo" shortcut="R"/>
+  <Action name="edit_cut" shortcut="Ctrl+X"/>
   <Action name="open_kcommand_bar" shortcut=":"/>
   <Action name="options_configure_keybinding" shortcut="Ctrl+Shift+P"/>
-  <Action name="project_bin" shortcut="E"/>
-  <Action name="resize_timeline_clip_end" shortcut="W"/>
-  <Action name="resize_timeline_clip_start" shortcut="Q"/>
+  <Action name="remove_focus" shortcut="; "/>
+  <Action name="close_focused_floating_pane" shortcut="Esc"/>
+  <!-- Existing intentional disables -->
+  <Action name="audio_record" shortcut=""/>
+  <Action name="mix_clip" shortcut=""/>
   <Action name="select_tool" shortcut=""/>
   <Action name="switch_track_disabled" shortcut=""/>
   <Action name="switch_track_lock" shortcut=""/>
-  <Action name="view_zoom_in" shortcut="Ctrl++"/>
-  <Action name="view_zoom_out" shortcut="Ctrl+-"/>
+  <!-- Pane-specific shortcuts live in contextshortcuts.toml -->
+  <Action name="add_clip_marker" shortcut=""/>
+  <Action name="add_sequence_marker" shortcut=""/>
+  <Action name="cut_timeline_clip" shortcut=""/>
+  <Action name="delete_selected_item" shortcut=""/>
+  <Action name="extract_clip" shortcut=""/>
+  <Action name="mark_in" shortcut=""/>
+  <Action name="mark_out" shortcut=""/>
+  <Action name="monitor_seek_backward-one-frame" shortcut=""/>
+  <Action name="monitor_seek_backward-one-second" shortcut=""/>
+  <Action name="monitor_seek_forward-one-frame" shortcut=""/>
+  <Action name="monitor_seek_forward-one-second" shortcut=""/>
+  <Action name="monitor_seek_guide_backward" shortcut=""/>
+  <Action name="monitor_seek_guide_forward" shortcut=""/>
+  <Action name="monitor_seek_snap_backward" shortcut=""/>
+  <Action name="monitor_seek_snap_forward" shortcut=""/>
+  <Action name="razor_tool" shortcut=""/>
+  <Action name="remove_extract" shortcut=""/>
+  <Action name="remove_lift" shortcut=""/>
+  <Action name="resize_timeline_clip_end" shortcut=""/>
+  <Action name="resize_timeline_clip_start" shortcut=""/>
+  <Action name="seek_clip_end" shortcut=""/>
+  <Action name="seek_clip_start" shortcut=""/>
+  <Action name="seek_zone_end" shortcut=""/>
+  <Action name="seek_zone_start" shortcut=""/>
+  <Action name="spacer_tool" shortcut=""/>
+  <Action name="view_zoom_in" shortcut=""/>
+  <Action name="view_zoom_out" shortcut=""/>
+  <Action name="zoom_fit" shortcut=""/>
  </ActionProperties>
 </kpartgui>

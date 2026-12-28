@@ -66,6 +66,7 @@ monitor_seek_snap_backward = 'Alt+H'
 monitor_seek_snap_forward = 'Alt+L'
 monitor_seek_guide_backward = '{'
 monitor_seek_guide_forward = '}'
+go_to_timecode = '/'
 # Modification
 cut_timeline_clip = 'S'
 resize_timeline_clip_start = 'Q'
@@ -96,6 +97,7 @@ remove_lift = 'Z'
 
 # Clip monitor: inspect and mark the source clip.
 [contexts.clipmonitor]
+go_to_timecode = '/'
 monitor_seek_backward-one-frame = 'H'
 monitor_seek_forward-one-frame = 'L'
 monitor_seek_backward-one-second = 'Shift+H'
@@ -113,6 +115,7 @@ monitor_time_zoomreset = 'Ctrl+0'
 
 # Project monitor: review the timeline and its markers/zone.
 [contexts.projectmonitor]
+go_to_timecode = '/'
 monitor_seek_backward-one-frame = 'H'
 monitor_seek_forward-one-frame = 'L'
 monitor_seek_backward-one-second = 'Shift+H'

@@ -245,6 +245,7 @@
    <text>Monitor</text>
    <Action name="switch_monitor"/>
    <Action name="focus_timecode"/>
+   <Action name="go_to_timecode"/>
    <Separator/>
    <Action name="monitor_play"/>
    <Action name="monitor_play_zone"/>

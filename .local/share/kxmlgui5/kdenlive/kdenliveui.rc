@@ -393,12 +393,16 @@
   <Action name="monitor_seek_forward" shortcut=""/>
   <Action name="monitor_seek_forward-one-frame" shortcut="L"/>
   <Action name="monitor_seek_forward-one-second" shortcut="Shift+L"/>
+  <Action name="switch_track_disabled" shortcut=""/>
+  <Action name="switch_track_lock" shortcut=""/>
   <Action name="file_new" shortcut="Ctrl+N"/>
   <Action name="file_open" shortcut="Ctrl+O"/>
   <Action name="file_save" shortcut="Ctrl+S"/>
   <Action name="file_save_as" shortcut="Ctrl+Shift+S"/>
   <Action name="view_zoom_in" shortcut="Ctrl++"/>
   <Action name="view_zoom_out" shortcut="Ctrl+-"/>
+  <Action name="audio_record" shortcut=""/>
+  <Action name="mix_clip" shortcut=""/>
   <Action name="edit_undo" shortcut="U"/>
   <Action name="edit_redo" shortcut="R"/>
   <Action name="edit_cut" shortcut="Ctrl+X"/>

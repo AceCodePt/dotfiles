@@ -73,14 +73,8 @@ resize_timeline_clip_start = 'Q'
 resize_timeline_clip_end = 'W'
 delete_timeline_selection = 'D'
 add_sequence_marker = 'm'
-edit_copy = 'Y'
-edit_paste = 'P'
 razor_tool = 'X'
 spacer_tool = 'M'
-mark_in = 'I'
-mark_out = 'O'
-seek_zone_start = 'Shift+I'
-seek_zone_end = 'Shift+O'
 # View
 view_zoom_in = 'Ctrl++'
 view_zoom_out = 'Ctrl+-'
@@ -89,11 +83,6 @@ zoom_fit = 'Ctrl+0'
 # Timeline actions that only make sense with a selection.
 [contexts.timeline.selection]
 extract_clip = 'Shift+D'
-
-# Timeline actions that only make sense with a defined zone.
-[contexts.timeline.zone]
-remove_extract = 'Shift+X'
-remove_lift = 'Z'
 
 # Clip monitor: inspect and mark the source clip.
 [contexts.clipmonitor]
@@ -106,26 +95,20 @@ seek_clip_start = 'Alt+H'
 seek_clip_end = 'Alt+L'
 seek_zone_start = '{'
 seek_zone_end = '}'
-mark_in = 'I'
-mark_out = 'O'
 add_clip_marker = 'm'
 monitor_time_zoomin = 'Ctrl++'
 monitor_time_zoomout = 'Ctrl+-'
 monitor_time_zoomreset = 'Ctrl+0'
 
-# Project monitor: review the timeline and its markers/zone.
+# Project monitor: review the timeline and its markers.
 [contexts.projectmonitor]
 go_to_timecode = '/'
 monitor_seek_backward-one-frame = 'H'
 monitor_seek_forward-one-frame = 'L'
 monitor_seek_backward-one-second = 'Shift+H'
 monitor_seek_forward-one-second = 'Shift+L'
-seek_zone_start = 'Alt+H'
-seek_zone_end = 'Alt+L'
 monitor_seek_guide_backward = '{'
 monitor_seek_guide_forward = '}'
-mark_in = 'I'
-mark_out = 'O'
 add_sequence_marker = 'm'
 monitor_time_zoomin = 'Ctrl++'
 monitor_time_zoomout = 'Ctrl+-'

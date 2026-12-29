@@ -1301,7 +1301,11 @@ export default Plugin.define({
           }
 
           if (event.type === "session.revert.staged") {
-            await requestStop(event.data.sessionID).catch(() => {});
+            const sessionID = event.data.sessionID;
+            await requestStop(sessionID).catch(() => {});
+            // Undo should silence whatever is being read, including a one-shot
+            // reply whose playback is not tagged with the session ID.
+            await withLock(() => stopCore()).catch(() => {});
           }
         }
       } catch {}

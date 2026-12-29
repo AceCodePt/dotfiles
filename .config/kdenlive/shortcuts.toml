@@ -3,46 +3,109 @@
 # [contexts.*] stores sparse pane/state overrides.
 # Action values are shortcut strings, an array of shortcut strings, or "none".
 
-[global]
-project_bin = 'E'
-effect_stack = 'Alt+E'
-markers = 'Alt+M'
-sequence_previous = 'Alt+J'
-sequence_next = 'Alt+K'
-edit_undo = 'U'
-edit_redo = 'R'
-edit_cut = 'Ctrl+X'
-open_kcommand_bar = ':'
-options_configure_keybinding = 'Ctrl+Shift+P'
-remove_focus = ';'
-close_focused_floating_pane = 'Esc'
+[contexts.clipmonitor]
+add_clip_marker = 'M'
+go_to_timecode = '/'
+monitor_seek_backward-one-frame = 'H'
+monitor_seek_backward-one-second = 'Shift+H'
+monitor_seek_forward-one-frame = 'L'
+monitor_seek_forward-one-second = 'Shift+L'
+monitor_time_zoomin = 'Ctrl++'
+monitor_time_zoomout = 'Ctrl+-'
+monitor_time_zoomreset = 'Ctrl+0'
+seek_clip_end = 'Alt+L'
+seek_clip_start = 'Alt+H'
+seek_zone_end = '}'
+seek_zone_start = '{'
 
-# Preserve the user's intentional disables and prevent stock defaults from
-# leaking globally after a KXmlGui reset; pane-specific bindings live below.
-audio_record = 'none'
-mix_clip = 'none'
-select_tool = 'none'
-switch_track_disabled = 'none'
-switch_track_lock = 'none'
-monitor_seek_backward = 'none'
-monitor_seek_forward = 'none'
+[contexts.effect_stack]
+delete_selected_item = 'D'
+keyframe_add = 'K'
+keyframe_next = 'L'
+keyframe_previous = 'H'
+
+[contexts.markers]
+add_sequence_marker = 'M'
+delete_selected_item = 'D'
+monitor_seek_guide_backward = '{'
+monitor_seek_guide_forward = '}'
+
+[contexts.project_bin]
+add_clip = 'A'
+create_folder = 'C'
+delete_clip = 'D'
+reload_clip = 'R'
+search_bin = '/'
+
+[contexts.projectmonitor]
+add_sequence_marker = 'M'
+go_to_timecode = '/'
+monitor_seek_backward-one-frame = 'H'
+monitor_seek_backward-one-second = 'Shift+H'
+monitor_seek_forward-one-frame = 'L'
+monitor_seek_forward-one-second = 'Shift+L'
+monitor_seek_guide_backward = '{'
+monitor_seek_guide_forward = '}'
+monitor_time_zoomin = 'Ctrl++'
+monitor_time_zoomout = 'Ctrl+-'
+monitor_time_zoomreset = 'Ctrl+0'
+
+[contexts.timeline]
+add_sequence_marker = 'M'
+cut_timeline_clip = 'S'
+delete_timeline_selection = 'D'
+go_to_timecode = '/'
+monitor_seek_backward-one-frame = 'H'
+monitor_seek_backward-one-second = 'Shift+H'
+monitor_seek_forward-one-frame = 'L'
+monitor_seek_forward-one-second = 'Shift+L'
+monitor_seek_guide_backward = '{'
+monitor_seek_guide_forward = '}'
+monitor_seek_snap_backward = 'Alt+H'
+monitor_seek_snap_forward = 'Alt+L'
+razor_tool = 'X'
+resize_timeline_clip_end = 'W'
+resize_timeline_clip_start = 'Q'
+spacer_tool = 'M'
+view_zoom_in = 'Ctrl++'
+view_zoom_out = 'Ctrl+-'
+zoom_fit = 'Ctrl+0'
+
+    [contexts.timeline.selection]
+    extract_clip = 'Shift+D'
+
+[global]
 add_clip_marker = 'none'
 add_sequence_marker = 'none'
+audio_record = 'none'
+close_focused_floating_pane = 'Esc'
 cut_timeline_clip = 'none'
 delete_selected_item = 'none'
+edit_cut = 'Ctrl+X'
+edit_redo = 'R'
+edit_undo = 'U'
+effect_stack = 'Alt+E'
 extract_clip = 'none'
 mark_in = 'none'
 mark_out = 'none'
+markers = 'Alt+M'
+mix_clip = 'none'
+monitor_seek_backward = 'none'
 monitor_seek_backward-one-frame = 'none'
 monitor_seek_backward-one-second = 'none'
+monitor_seek_forward = 'none'
 monitor_seek_forward-one-frame = 'none'
 monitor_seek_forward-one-second = 'none'
 monitor_seek_guide_backward = 'none'
 monitor_seek_guide_forward = 'none'
 monitor_seek_snap_backward = 'none'
 monitor_seek_snap_forward = 'none'
+open_kcommand_bar = ':'
+options_configure_keybinding = 'Ctrl+Shift+P'
+project_bin = 'E'
 razor_tool = 'none'
 remove_extract = 'none'
+remove_focus = ';'
 remove_lift = 'none'
 resize_timeline_clip_end = 'none'
 resize_timeline_clip_start = 'none'
@@ -50,89 +113,12 @@ seek_clip_end = 'none'
 seek_clip_start = 'none'
 seek_zone_end = 'none'
 seek_zone_start = 'none'
+select_tool = 'none'
+sequence_next = 'Alt+K'
+sequence_previous = 'Alt+J'
 spacer_tool = 'none'
+switch_track_disabled = 'none'
+switch_track_lock = 'none'
 view_zoom_in = 'none'
 view_zoom_out = 'none'
 zoom_fit = 'none'
-
-# Timeline: edit, navigate, and trim the sequence.
-[contexts.timeline]
-# Movement
-monitor_seek_backward-one-frame = 'H'
-monitor_seek_forward-one-frame = 'L'
-monitor_seek_backward-one-second = 'Shift+H'
-monitor_seek_forward-one-second = 'Shift+L'
-monitor_seek_snap_backward = 'Alt+H'
-monitor_seek_snap_forward = 'Alt+L'
-monitor_seek_guide_backward = '{'
-monitor_seek_guide_forward = '}'
-go_to_timecode = '/'
-# Modification
-cut_timeline_clip = 'S'
-resize_timeline_clip_start = 'Q'
-resize_timeline_clip_end = 'W'
-delete_timeline_selection = 'D'
-add_sequence_marker = 'm'
-razor_tool = 'X'
-spacer_tool = 'M'
-# View
-view_zoom_in = 'Ctrl++'
-view_zoom_out = 'Ctrl+-'
-zoom_fit = 'Ctrl+0'
-
-# Timeline actions that only make sense with a selection.
-[contexts.timeline.selection]
-extract_clip = 'Shift+D'
-
-# Clip monitor: inspect and mark the source clip.
-[contexts.clipmonitor]
-go_to_timecode = '/'
-monitor_seek_backward-one-frame = 'H'
-monitor_seek_forward-one-frame = 'L'
-monitor_seek_backward-one-second = 'Shift+H'
-monitor_seek_forward-one-second = 'Shift+L'
-seek_clip_start = 'Alt+H'
-seek_clip_end = 'Alt+L'
-seek_zone_start = '{'
-seek_zone_end = '}'
-add_clip_marker = 'm'
-monitor_time_zoomin = 'Ctrl++'
-monitor_time_zoomout = 'Ctrl+-'
-monitor_time_zoomreset = 'Ctrl+0'
-
-# Project monitor: review the timeline and its markers.
-[contexts.projectmonitor]
-go_to_timecode = '/'
-monitor_seek_backward-one-frame = 'H'
-monitor_seek_forward-one-frame = 'L'
-monitor_seek_backward-one-second = 'Shift+H'
-monitor_seek_forward-one-second = 'Shift+L'
-monitor_seek_guide_backward = '{'
-monitor_seek_guide_forward = '}'
-add_sequence_marker = 'm'
-monitor_time_zoomin = 'Ctrl++'
-monitor_time_zoomout = 'Ctrl+-'
-monitor_time_zoomreset = 'Ctrl+0'
-
-# Project bin: find, add, inspect, and remove media.
-[contexts.project_bin]
-close_focused_floating_pane = 'Q'
-search_bin = '/'
-add_clip = 'a'
-create_folder = 'c'
-delete_clip = 'D'
-reload_clip = 'r'
-
-# Markers pane: keep marker navigation/editing consistent when the pane is open.
-[contexts.markers]
-monitor_seek_guide_backward = '{'
-monitor_seek_guide_forward = '}'
-add_sequence_marker = 'm'
-delete_selected_item = 'D'
-
-# Effect stack: edit effects and their keyframes.
-[contexts.effect_stack]
-keyframe_add = 'k'
-keyframe_previous = 'H'
-keyframe_next = 'L'
-delete_selected_item = 'D'

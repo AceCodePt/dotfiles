@@ -396,8 +396,8 @@
  <Menu name="marker_menu"/>
  <ActionProperties>
   <!-- Global workspace controls -->
-  <Action name="project_bin" shortcut="E"/>
-  <Action name="effect_stack" shortcut="Alt+E"/>
+  <Action name="project_bin" shortcut="Alt+E"/>
+  <Action name="effect_stack" shortcut=""/>
   <Action name="markers" shortcut="Alt+M"/>
   <Action name="sequence_previous" shortcut="Alt+J"/>
   <Action name="sequence_next" shortcut="Alt+K"/>

@@ -212,6 +212,7 @@ type Shared = {
   deferred: Map<string, string>;
   endTimers: Map<string, ReturnType<typeof setTimeout>>;
   focusTimer: ReturnType<typeof setInterval> | null;
+  dictationTimer: ReturnType<typeof setInterval> | null;
 };
 
 const shared: Shared = (() => {
@@ -235,6 +236,7 @@ const shared: Shared = (() => {
   state.deferred ??= new Map();
   state.endTimers ??= new Map();
   state.focusTimer ??= null;
+  state.dictationTimer ??= null;
 
   return state as Shared;
 })();
@@ -981,52 +983,61 @@ function isDictationState(state: unknown): boolean {
   return state === "recording" || state === "streaming" || state === "transcribing";
 }
 
-async function* voxtype(signal: AbortSignal) {
-  const proc = Bun.spawn(
-    ["voxtype", "status", "--follow", "--format", "json"],
-    {
-      stdout: "pipe",
-    },
-  );
-  const onAbort = () => proc.kill();
-  signal.addEventListener("abort", onAbort, { once: true });
-
-  let lastState = "";
-
-  const reader = proc.stdout.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
+function readVoxtypeState(): string {
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        try {
-          const status = JSON.parse(line); // { text, alt, class, tooltip }
-          // Streaming dictation reports "streaming" instead of "recording".
-          const active = isDictationState(status.alt);
-          const wasActive = isDictationState(lastState);
-          shared.dictationActive = active;
-          if (active && !wasActive) {
-            yield;
-          }
-          lastState = status.alt;
-        } catch {
-          // Ignore malformed lines
-        }
-      }
-    }
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-    proc.kill();
+    return (
+      readFileSync(`${getRuntimeDir()}/voxtype/state`, "utf8").trim() || "idle"
+    );
+  } catch {
+    // The daemon removes its runtime directory on restart; missing state means
+    // idle, not "keep the last state".
+    return "stopped";
   }
+}
+
+/**
+ * Watch Voxtype's state file directly instead of relying on a single
+ * `voxtype status --follow` child. That child sets an inotify watch on the
+ * runtime directory and goes permanently blind when systemd removes and
+ * recreates it on `voxtype.service` restart (RuntimeDirectory=voxtype).
+ * Polling the tiny state file survives restarts, reloads and a missing daemon.
+ */
+function ensureDictationWatch(): void {
+  if (shared.dictationTimer) return;
+
+  let last = "";
+
+  const check = () => {
+    const state = readVoxtypeState();
+    if (state === last) return;
+
+    const active = isDictationState(state);
+    const wasActive = isDictationState(last);
+    last = state;
+    shared.dictationActive = active;
+
+    if (active && !wasActive) {
+      void stopForDictation();
+    }
+  };
+
+  // Seed without firing a stop for a session that was already recording before
+  // this plugin instance started.
+  last = readVoxtypeState();
+  shared.dictationActive = isDictationState(last);
+  shared.dictationTimer = setInterval(check, 200);
+}
+
+async function stopForDictation(): Promise<void> {
+  // Dictation starts: halt the rest of every streamed reply, not just the
+  // audio that happens to be playing right now.
+  const sessions = new Set(shared.streamed);
+  if (shared.active) sessions.add(shared.active.sessionID);
+  for (const sessionID of sessions) {
+    await requestStop(sessionID).catch(() => {});
+  }
+  // Also recover a detached pipe left in plugin storage by a previous process.
+  await withLock(() => stopCore()).catch(() => {});
 }
 
 async function getLastText(context: any, sessionID: string): Promise<string> {
@@ -1296,19 +1307,7 @@ export default Plugin.define({
       } catch {}
     })();
 
-    void (async () => {
-      try {
-        for await (const _ of voxtype(ac.signal)) {
-          // Dictation starts: halt the rest of every streamed reply, not just
-          // the audio that happens to be playing right now.
-          const sessions = new Set(shared.streamed);
-          if (shared.active) sessions.add(shared.active.sessionID);
-          for (const sessionID of sessions) {
-            await requestStop(sessionID).catch(() => {});
-          }
-        }
-      } catch {}
-    })();
+    ensureDictationWatch();
 
     return async () => {
       // Do not stop playback here: a reload (config save, plugin edit) must not

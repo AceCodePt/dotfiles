@@ -53,7 +53,8 @@ monitor_time_zoomreset = 'Ctrl+0'
 [contexts.timeline]
 add_sequence_marker = 'M'
 cut_timeline_clip = 'S'
-delete_timeline_selection = 'D'
+delete_timeline_clip_under_playhead = 'D'
+extract_timeline_clip_under_playhead = 'Shift+D'
 go_to_timecode = '/'
 monitor_seek_backward-one-frame = 'H'
 monitor_seek_backward-one-second = 'Shift+H'
@@ -72,6 +73,7 @@ view_zoom_out = 'Ctrl+-'
 zoom_fit = 'Ctrl+0'
 
     [contexts.timeline.selection]
+    delete_timeline_selection = 'D'
     extract_clip = 'Shift+D'
     nudge_selection_left = 'Left'
     nudge_selection_left_second = 'Shift+Left'

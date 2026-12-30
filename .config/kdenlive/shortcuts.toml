@@ -64,7 +64,7 @@ monitor_seek_guide_forward = '}'
 monitor_seek_snap_backward = 'Alt+H'
 monitor_seek_snap_forward = 'Alt+L'
 razor_tool = 'X'
-select_timeline_clip = 'V'
+toggle_single_timeline_clip_selection = 'V'
 toggle_timeline_clip_selection = 'Shift+V'
 spacer_tool = 'M'
 view_zoom_in = 'Ctrl++'
@@ -73,6 +73,10 @@ zoom_fit = 'Ctrl+0'
 
     [contexts.timeline.selection]
     extract_clip = 'Shift+D'
+    nudge_selection_left = 'Left'
+    nudge_selection_left_second = 'Shift+Left'
+    nudge_selection_right = 'Right'
+    nudge_selection_right_second = 'Shift+Right'
 
 [global]
 add_clip_marker = 'none'

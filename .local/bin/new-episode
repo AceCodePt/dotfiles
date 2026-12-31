@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# new-episode — create a self-contained Kdenlive episode folder.
+#
+# Layout:
+#   $EPISODES_ROOT/<slug>/          (default: ~/Videos/episodes/<slug>)
+#   ├── source/                     source recordings (VOD, phone clips, ...)
+#   ├── assets/                     graphics, stick figures, overlays
+#   ├── project/                    Kdenlive project folder
+#   │   ├── audio-captures/         voice-over WAVs (Kdenlive capture subfolder)
+#   │   └── <slug>.kdenlive         (only if a starter template exists)
+#   └── exports/                    rendered output
+#
+# Usage:
+#   new-episode <slug> [source-file ...]
+#
+# Any source files given are moved into source/. If
+# ~/.local/share/kdenlive/episode-template.kdenlive exists it is copied to
+# project/<slug>.kdenlive.
+
+set -euo pipefail
+
+ROOT="${EPISODES_ROOT:-$HOME/Videos/episodes}"
+TEMPLATE="${KENLIVE_EPISODE_TEMPLATE:-$HOME/.local/share/kdenlive/episode-template.kdenlive}"
+
+usage() {
+    echo "usage: $(basename "$0") <slug> [source-file ...]" >&2
+    echo "  slug: lowercase letters, digits, '.', '_' or '-' (creates $ROOT/<slug>)" >&2
+    exit 2
+}
+
+slug="${1:-}"
+[[ -n "$slug" ]] || usage
+shift || true
+
+if [[ ! "$slug" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+    echo "invalid slug: '$slug' (use lowercase letters, digits, '.', '_' or '-')" >&2
+    exit 2
+fi
+
+dir="$ROOT/$slug"
+if [[ -e "$dir" ]]; then
+    echo "episode already exists: $dir" >&2
+    exit 1
+fi
+
+mkdir -p "$dir"/{source,assets,project/audio-captures,exports}
+
+moved=0
+for f in "$@"; do
+    if [[ -e "$f" ]]; then
+        mv -- "$f" "$dir/source/"
+        moved=$((moved + 1))
+    else
+        echo "warning: source not found, skipped: $f" >&2
+    fi
+done
+
+if [[ -f "$TEMPLATE" ]]; then
+    cp -- "$TEMPLATE" "$dir/project/$slug.kdenlive"
+fi
+
+echo "episode:  $dir"
+echo "source:   $dir/source${moved:+ ($moved file(s) moved in)}"
+echo "assets:   $dir/assets"
+echo "project:  $dir/project"
+echo "exports:  $dir/exports"
+
+if [[ -f "$dir/project/$slug.kdenlive" ]]; then
+    echo
+    echo "Open:     $dir/project/$slug.kdenlive"
+else
+    echo
+    echo "Next: open Kdenlive, create the project, and save it as:"
+    echo "        $dir/project/$slug.kdenlive"
+    echo "      (Kdenlive stores its caches and audio-captures/ inside project/ automatically)"
+fi

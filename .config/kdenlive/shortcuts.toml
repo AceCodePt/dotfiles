@@ -6,6 +6,8 @@
 [contexts.clipmonitor]
 add_clip_marker = 'M'
 go_to_timecode = '/'
+move_clip_down = 'Shift+J'
+move_clip_up = 'Shift+K'
 monitor_seek_backward-one-frame = 'H'
 monitor_seek_backward-one-second = 'Shift+H'
 monitor_seek_forward-one-frame = 'L'
